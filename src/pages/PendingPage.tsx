@@ -1,18 +1,5 @@
 import { useMemo, useState } from "react";
-import {
-  Badge,
-  Box,
-  Button,
-  Checkbox,
-  Collapse,
-  ColorSwatch,
-  Group,
-  ScrollArea,
-  Stack,
-  Text,
-  Title,
-  UnstyledButton,
-} from "@mantine/core";
+import { CaretDown, CaretRight, CheckCircle, PencilSimple } from "@phosphor-icons/react";
 import { useTaskStore } from "../store";
 import {
   formToUpdateInput,
@@ -23,6 +10,8 @@ import {
   toggleId,
 } from "../lib/pending-helpers";
 import QuickConfirmModal from "../components/QuickConfirmModal";
+import { Badge, Button, Card, EmptyState } from "../components/ui/primitives";
+import { showToast } from "../components/ui/toast-store";
 import type { Task } from "../api";
 import type { QuickFormValues } from "../lib/quick-input";
 
@@ -33,7 +22,7 @@ const STATUS_LABEL: Record<Task["status"], string> = {
   cancelled: "已取消",
 };
 
-function PendingRow({
+function PendingCard({
   task,
   selected,
   onToggle,
@@ -49,58 +38,54 @@ function PendingRow({
   const [expanded, setExpanded] = useState(false);
 
   return (
-    <Box py={4}>
-      <Group gap="sm" wrap="nowrap">
-        <Checkbox
+    <Card className="p-3.5 transition-colors hover:border-[var(--border-strong)]">
+      <div className="flex items-center gap-3 min-w-0">
+        <input
+          type="checkbox"
           checked={selected}
           onChange={onToggle}
           aria-label={`选择 ${task.title}`}
+          className="h-4 w-4 accent-[var(--accent)] cursor-pointer shrink-0"
         />
-        <ColorSwatch color={task.projectColor || "#868e96"} size={14} />
-        <Text size="sm" c="dimmed" style={{ flexShrink: 0 }}>
+        <span
+          className="h-2.5 w-2.5 rounded-full shrink-0"
+          style={{ backgroundColor: task.projectColor || "#8C857B" }}
+        />
+        <span className="text-[12px] text-[var(--text-muted)] shrink-0">
           {task.projectName}
-        </Text>
-        <Text size="sm" style={{ flex: 1 }}>
+        </span>
+        <span className="flex-1 min-w-0 text-[14px] font-medium text-[var(--text-primary)] truncate">
           {task.title}
-        </Text>
-        <Badge size="sm" variant="light" color="gray">
-          {STATUS_LABEL[task.status] ?? task.status}
-        </Badge>
+        </span>
+        <Badge tone="neutral">{STATUS_LABEL[task.status] ?? task.status}</Badge>
         {task.description && (
-          <UnstyledButton onClick={() => setExpanded((e) => !e)}>
-            <Text size="xs" c="dimmed">
-              {expanded ? "收起原文" : "展开原文"}
-            </Text>
-          </UnstyledButton>
+          <button
+            type="button"
+            onClick={() => setExpanded((e) => !e)}
+            className="inline-flex items-center gap-0.5 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
+          >
+            {expanded ? <CaretDown size={12} /> : <CaretRight size={12} />}
+            <span>原文</span>
+          </button>
         )}
-        <Button size="compact-sm" variant="light" onClick={onEdit}>
-          编辑确认
+        <Button size="xs" variant="soft" onClick={onEdit}>
+          <PencilSimple size={12} />
+          <span>编辑确认</span>
         </Button>
-        <Button size="compact-sm" variant="subtle" color="gray" onClick={onIgnore}>
+        <Button size="xs" variant="ghost" onClick={onIgnore}>
           忽略
         </Button>
-      </Group>
-      {task.description && (
-        <Collapse expanded={expanded}>
-          <Text
-            size="xs"
-            c="dimmed"
-            ml={30}
-            mt={2}
-            style={{ whiteSpace: "pre-wrap", wordBreak: "break-all" }}
-          >
-            {task.description}
-          </Text>
-        </Collapse>
+      </div>
+      {task.description && expanded && (
+        <pre className="mt-2.5 ml-7 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 py-2 text-[12px] leading-[1.55] text-[var(--text-secondary)] whitespace-pre-wrap break-all font-mono">
+          {task.description}
+        </pre>
       )}
-    </Box>
+    </Card>
   );
 }
 
-/**
- * 卡 7：待确认视图（aiParsed=false 的任务，允许长期存在，不强迫处理）。
- * 每条支持编辑补全后确认 / 忽略；支持全选 + 批量忽略。
- */
+/** 待确认视图（静谧复核收件箱，无压力处理导入/解析不确定的条目） */
 export default function PendingPage() {
   const { tasks, projects, updateTask } = useTaskStore();
   const [selected, setSelected] = useState<string[]>([]);
@@ -108,14 +93,14 @@ export default function PendingPage() {
   const [batchRunning, setBatchRunning] = useState(false);
 
   const pending = useMemo(() => pendingTasks(tasks), [tasks]);
-  // 已确认/忽略的任务从视图消失后，其选中态一并清掉
   const selectedInView = useMemo(
     () => selected.filter((id) => pending.some((t) => t.id === id)),
     [selected, pending],
   );
 
   const ignoreOne = async (id: string) => {
-    await updateTask({ id, aiParsed: true }); // 保留原样，仅置已确认
+    await updateTask({ id, aiParsed: true });
+    showToast("已忽略并保留原文", "default");
   };
 
   const ignoreSelected = async () => {
@@ -124,6 +109,7 @@ export default function PendingPage() {
       for (const id of selectedInView) {
         await updateTask({ id, aiParsed: true });
       }
+      showToast(`已批量忽略 ${selectedInView.length} 条`, "default");
       setSelected([]);
     } finally {
       setBatchRunning(false);
@@ -137,60 +123,69 @@ export default function PendingPage() {
     if (!editing) return;
     try {
       await updateTask(formToUpdateInput(editing.id, values));
+      showToast("已确认并更新任务", "success");
     } finally {
       setEditing(null);
     }
   };
 
   return (
-    <ScrollArea h="100vh" p="md">
-      <Group mb="md">
-        <Title order={3}>待确认</Title>
-        {pending.length > 0 && <Badge color="orange">{pending.length}</Badge>}
-      </Group>
-      <Text size="sm" c="dimmed" mb="md">
-        这些任务来自导入或录入时解析不确定的内容，原文保留在备注里。
-        可以编辑补全后确认，也可以直接忽略；不处理也会一直留在这里。
-      </Text>
+    <div className="h-full overflow-y-auto">
+      <div className="mx-auto max-w-[920px] px-7 py-6 flex flex-col gap-4">
+        <div className="flex items-center gap-2.5">
+          <h1 className="text-[22px] font-bold tracking-[-0.02em] text-[var(--text-primary)]">
+            待确认
+          </h1>
+          {pending.length > 0 && <Badge tone="due">{pending.length}</Badge>}
+        </div>
+        <p className="text-[13px] text-[var(--text-secondary)] max-w-[68ch]">
+          来自导入或录入时解析不确定的条目，原文保留在备注里。可以编辑补全后确认，也可以直接忽略；暂不处理也会安静留在这里。
+        </p>
 
-      {pending.length > 0 && (
-        <Group mb="sm">
-          <Checkbox
-            label="全选"
-            checked={isAllSelected(pending, selectedInView)}
-            onChange={toggleAll}
+        {pending.length > 0 && (
+          <div className="flex items-center gap-3">
+            <label className="inline-flex items-center gap-2 text-[13px] text-[var(--text-secondary)] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={isAllSelected(pending, selectedInView)}
+                onChange={toggleAll}
+                className="h-4 w-4 accent-[var(--accent)] cursor-pointer"
+              />
+              <span>全选</span>
+            </label>
+            <Button
+              size="xs"
+              variant="secondary"
+              disabled={selectedInView.length === 0}
+              loading={batchRunning}
+              onClick={() => void ignoreSelected()}
+            >
+              批量忽略 ({selectedInView.length})
+            </Button>
+          </div>
+        )}
+
+        {pending.length === 0 ? (
+          <EmptyState
+            icon={<CheckCircle size={24} weight="duotone" className="text-[var(--semantic-done)]" />}
+            title="全部确认完毕"
+            description="没有待复核的任务。"
           />
-          <Button
-            size="compact-sm"
-            variant="light"
-            color="gray"
-            disabled={selectedInView.length === 0}
-            loading={batchRunning}
-            onClick={() => void ignoreSelected()}
-          >
-            批量忽略（{selectedInView.length}）
-          </Button>
-        </Group>
-      )}
-
-      {pending.length === 0 ? (
-        <Text c="dimmed" size="sm">
-          没有待确认的任务。
-        </Text>
-      ) : (
-        <Stack gap={2}>
-          {pending.map((t) => (
-            <PendingRow
-              key={t.id}
-              task={t}
-              selected={selectedInView.includes(t.id)}
-              onToggle={() => setSelected((s) => toggleId(s, t.id))}
-              onEdit={() => setEditing(t)}
-              onIgnore={() => void ignoreOne(t.id)}
-            />
-          ))}
-        </Stack>
-      )}
+        ) : (
+          <div className="flex flex-col gap-2 pb-6">
+            {pending.map((t) => (
+              <PendingCard
+                key={t.id}
+                task={t}
+                selected={selectedInView.includes(t.id)}
+                onToggle={() => setSelected((s) => toggleId(s, t.id))}
+                onEdit={() => setEditing(t)}
+                onIgnore={() => void ignoreOne(t.id)}
+              />
+            ))}
+          </div>
+        )}
+      </div>
 
       <QuickConfirmModal
         opened={editing !== null}
@@ -203,6 +198,6 @@ export default function PendingPage() {
         onConfirm={(v) => void handleEditConfirm(v)}
         onCancel={() => setEditing(null)}
       />
-    </ScrollArea>
+    </div>
   );
 }

@@ -1,18 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import {
-  Autocomplete,
-  Badge,
-  Box,
-  Button,
-  Checkbox,
-  Group,
-  Modal,
-  MultiSelect,
-  Select,
-  Stack,
-  Text,
-  TextInput,
-} from "@mantine/core";
+import { AirplaneTilt, WarningCircle } from "@phosphor-icons/react";
 import type { Meeting, ParsedTask, Task } from "../api";
 import {
   PRIORITY_OPTIONS,
@@ -23,45 +10,34 @@ import { findSimilarTasks } from "../lib/dup-helpers";
 import { FLOW_TEMPLATE_NAMES } from "../lib/flow-helpers";
 import { localToday } from "../lib/today-groups";
 import { useTaskStore } from "../store";
+import {
+  Badge,
+  Button,
+  ComboboxInput,
+  FieldLabel,
+  Input,
+  Modal,
+  NativeSelect,
+} from "./ui/primitives";
 
-/** P2.5 卡 1：相似任务区块的状态徽标配色 */
-const DUP_STATUS: Record<Task["status"], { label: string; color: string }> = {
-  todo: { label: "待办", color: "gray" },
-  in_progress: { label: "进行中", color: "blue" },
-  done: { label: "已完成", color: "green" },
-  cancelled: { label: "已取消", color: "gray" },
+const DUP_STATUS: Record<Task["status"], { label: string; tone: "neutral" | "accent" | "done" }> = {
+  todo: { label: "待办", tone: "neutral" },
+  in_progress: { label: "进行中", tone: "accent" },
+  done: { label: "已完成", tone: "done" },
+  cancelled: { label: "已取消", tone: "neutral" },
 };
 
 interface Props {
   opened: boolean;
-  /** 规则引擎解析结果（未来 AI 输出同格式，弹窗复用，v4 4.3） */
   parsed: ParsedTask | null;
-  /** 已有项目名，供项目字段联想 */
   projectNames: string[];
-  /**
-   * P2.5 卡 1：全量任务（查重比对数据源，仅录入路径传入）。
-   * 不传则不渲染相似任务区块（编辑既有任务不查重）。
-   */
   tasks?: Task[];
-  /** 卡 7：编辑待确认任务时复用，可覆盖标题与确认按钮文案 */
   title?: string;
   confirmLabel?: string;
-  /**
-   * P3 卡 5：编辑既有任务时显示「关联文件名」字段（仅编辑路径传 true），
-   * fileNames 为任务当前文件名（注入表单初始值）；不传则表单不带该字段、保存不改。
-   */
   showFileNames?: boolean;
   fileNames?: string[];
-  /**
-   * P3 卡 6：显示「流转模板」选择（录入/编辑链路传 true；批量确认不传）。
-   * flowTemplate 为任务当前模板名（注入表单初始值，''=不关联）。
-   */
   showFlow?: boolean;
   flowTemplate?: string;
-  /**
-   * 任务 ↔ 会议关联：显示「关联会议」多选（录入/编辑/决议链路传 true；批量确认不传）。
-   * meetings 为全部会议（供下拉，wikiLink 为值）；meetingLinks 为当前已关联的双链名（注入初始值）。
-   */
   showMeetings?: boolean;
   meetings?: Meeting[];
   meetingLinks?: string[];
@@ -69,7 +45,7 @@ interface Props {
   onCancel: () => void;
 }
 
-/** 卡 5：解析预览确认弹窗。各字段可编辑；needsConfirm 时项目字段高亮提醒。 */
+/** 解析预览确认弹窗（快速录入 / 待确认编辑 / 会议决议转任务 三处共用） */
 export default function QuickConfirmModal({
   opened,
   parsed,
@@ -88,222 +64,267 @@ export default function QuickConfirmModal({
   onCancel,
 }: Props) {
   const [form, setForm] = useState<QuickFormValues | null>(null);
-  // Phase 5 · C 卡：阶段/类型联想选项来自 DB 词表（store 缓存）
   const phases = useTaskStore((s) => s.phases);
   const actionTypes = useTaskStore((s) => s.actionTypes);
   const loadTags = useTaskStore((s) => s.loadTags);
-  // 页面未走过 loadAll 时兜底加载一次词表
+
   useEffect(() => {
     if (opened && phases.length === 0 && actionTypes.length === 0) {
       void loadTags();
     }
   }, [opened, phases.length, actionTypes.length, loadTags]);
 
-  // 每次打开用最新解析结果重置表单（编辑路径附带既有文件名/流转模板/会议关联）
   useEffect(() => {
     if (opened && parsed) {
       let f = parsedToForm(parsed);
-      if (showFileNames) {
-        f = { ...f, fileNamesText: (fileNames ?? []).join(" ") };
-      }
-      if (showFlow) {
-        f = { ...f, flowTemplate: flowTemplate ?? "" };
-      }
-      if (showMeetings) {
-        f = { ...f, meetingLinks: meetingLinks ?? [] };
-      }
+      if (showFileNames) f = { ...f, fileNamesText: (fileNames ?? []).join(" ") };
+      if (showFlow) f = { ...f, flowTemplate: flowTemplate ?? "" };
+      if (showMeetings) f = { ...f, meetingLinks: meetingLinks ?? [] };
       setForm(f);
     }
   }, [opened, parsed, showFileNames, fileNames, showFlow, flowTemplate, showMeetings, meetingLinks]);
 
-  // P2.5 卡 1：随表单标题/项目实时查重（纯展示，不阻断创建）
   const today = useMemo(() => localToday(), []);
   const similar = useMemo(
-    () =>
-      tasks && form
-        ? findSimilarTasks(tasks, form.title, form.projectTag, today)
-        : [],
+    () => (tasks && form ? findSimilarTasks(tasks, form.title, form.projectTag, today) : []),
     [tasks, form, today],
   );
 
   const set = <K extends keyof QuickFormValues>(key: K, value: QuickFormValues[K]) =>
     setForm((f) => (f ? { ...f, [key]: value } : f));
 
+  const toggleMeetingLink = (wikiLink: string) => {
+    if (!form) return;
+    const cur = form.meetingLinks ?? [];
+    const next = cur.includes(wikiLink)
+      ? cur.filter((x) => x !== wikiLink)
+      : [...cur, wikiLink];
+    set("meetingLinks", next);
+  };
+
   return (
-    <Modal opened={opened} onClose={onCancel} title={title} centered>
+    <Modal open={opened} onClose={onCancel} title={title} size="md">
       {form && (
-        <Stack gap="sm">
-          <TextInput
-            label="标题"
-            value={form.title}
-            onChange={(e) => set("title", e.currentTarget.value)}
-          />
-          <Autocomplete
+        <div className="flex flex-col gap-3.5">
+          <FieldLabel label="标题">
+            <Input
+              value={form.title}
+              onChange={(e) => set("title", e.currentTarget.value)}
+              placeholder="输入任务标题"
+            />
+          </FieldLabel>
+
+          <FieldLabel
             label="项目"
-            data={projectNames}
-            value={form.projectTag}
-            onChange={(v) => set("projectTag", v)}
-            placeholder={form.needsConfirm ? "未识别项目，请确认或修改" : "项目名"}
             error={form.needsConfirm ? "未识别项目，请确认或修改" : undefined}
-          />
-          <Group grow>
-            <Autocomplete
-              label="阶段"
-              data={phases.map((p) => p.name)}
-              value={form.phase}
-              onChange={(v) => set("phase", v)}
-              placeholder="可留空"
+          >
+            <ComboboxInput
+              value={form.projectTag}
+              onChange={(v) => set("projectTag", v)}
+              options={projectNames}
+              placeholder={form.needsConfirm ? "未识别项目，请确认或修改" : "留空则放入收集箱"}
+              hasError={form.needsConfirm}
             />
-            <Select
-              label="类型"
-              data={actionTypes.map((a) => a.name)}
-              value={form.actionType}
-              onChange={(v) => set("actionType", v ?? "其他")}
-            />
-          </Group>
-          <Group grow>
-            <TextInput
-              label="截止"
-              value={form.dueDate}
-              onChange={(e) => set("dueDate", e.currentTarget.value)}
-              placeholder="YYYY-MM-DD，可留空"
-            />
-            <Select
-              label="优先级"
-              data={PRIORITY_OPTIONS}
-              value={form.priority}
-              onChange={(v) =>
-                set("priority", (v as QuickFormValues["priority"]) ?? "medium")
-              }
-            />
-          </Group>
-          <TextInput
-            label="联系人"
-            value={form.contactsText}
-            onChange={(e) => set("contactsText", e.currentTarget.value)}
-            placeholder="多个用空格或逗号分隔"
-          />
-          {/* P3 卡 5：关联文件名（仅编辑路径显示，快速录入不带） */}
-          {showFileNames && (
-            <TextInput
-              label="关联文件名"
-              value={form.fileNamesText ?? ""}
-              onChange={(e) => set("fileNamesText", e.currentTarget.value)}
-              placeholder="多个用空格或逗号分隔"
-            />
-          )}
-          {/* P3 卡 6：流转模板（默认不关联；关联后从第 1 步起，任务行可推进） */}
-          {showFlow && (
-            <Select
-              label="流转模板"
-              data={FLOW_TEMPLATE_NAMES}
-              value={form.flowTemplate || null}
-              onChange={(v) => set("flowTemplate", v ?? "")}
-              placeholder="不关联"
-              clearable
-            />
-          )}
-          {/* 任务 ↔ 会议关联：选中即把 [[会议双链]] 写入备注；可关联多个会议 */}
-          {showMeetings && (
-            <MultiSelect
-              label="关联会议"
-              data={(meetings ?? [])
-                .filter((m) => m.wikiLink.trim())
-                .map((m) => ({ value: m.wikiLink, label: `${m.date} ${m.title}` }))}
-              value={form.meetingLinks ?? []}
-              onChange={(v) => set("meetingLinks", v)}
-              placeholder="不关联"
-              searchable
-              clearable
-            />
-          )}
-          {/* 出差草稿：识别到出差时显示，默认勾选；取消勾选则只建任务不登记出差 */}
-          {form.tripEnabled !== undefined && (
-            <Box
-              p="sm"
-              style={{
-                border: "1px solid var(--mantine-color-teal-4)",
-                borderRadius: 8,
-              }}
-            >
-              <Checkbox
-                label="登记出差记录"
-                checked={form.tripEnabled}
-                onChange={(e) => set("tripEnabled", e.currentTarget.checked)}
-                mb={form.tripEnabled ? "xs" : 0}
+          </FieldLabel>
+
+          <div className="grid grid-cols-2 gap-3">
+            <FieldLabel label="阶段">
+              <ComboboxInput
+                value={form.phase}
+                onChange={(v) => set("phase", v)}
+                options={phases.map((p) => p.name)}
+                placeholder="可留空"
               />
+            </FieldLabel>
+            <FieldLabel label="动作类型">
+              <NativeSelect
+                value={form.actionType}
+                onChange={(e) => set("actionType", e.currentTarget.value)}
+              >
+                {actionTypes.map((a) => (
+                  <option key={a.id} value={a.name}>
+                    {a.name}
+                  </option>
+                ))}
+                {!actionTypes.some((a) => a.name === form.actionType) && form.actionType && (
+                  <option value={form.actionType}>{form.actionType}</option>
+                )}
+              </NativeSelect>
+            </FieldLabel>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <FieldLabel label="截止日期">
+              <Input
+                type="date"
+                value={form.dueDate}
+                onChange={(e) => set("dueDate", e.currentTarget.value)}
+              />
+            </FieldLabel>
+            <FieldLabel label="优先级">
+              <NativeSelect
+                value={form.priority}
+                onChange={(e) =>
+                  set("priority", (e.currentTarget.value as QuickFormValues["priority"]) ?? "medium")
+                }
+              >
+                {PRIORITY_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </NativeSelect>
+            </FieldLabel>
+          </div>
+
+          <FieldLabel label="联系人" hint="多个用空格或逗号分隔">
+            <Input
+              value={form.contactsText}
+              onChange={(e) => set("contactsText", e.currentTarget.value)}
+              placeholder="如：张工 李总"
+            />
+          </FieldLabel>
+
+          {showFileNames && (
+            <FieldLabel label="关联文件名" hint="仅记文件名，多个用空格或逗号分隔">
+              <Input
+                value={form.fileNamesText ?? ""}
+                onChange={(e) => set("fileNamesText", e.currentTarget.value)}
+              />
+            </FieldLabel>
+          )}
+
+          {showFlow && (
+            <FieldLabel label="流转模板">
+              <NativeSelect
+                value={form.flowTemplate ?? ""}
+                onChange={(e) => set("flowTemplate", e.currentTarget.value)}
+              >
+                <option value="">不关联</option>
+                {FLOW_TEMPLATE_NAMES.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </NativeSelect>
+            </FieldLabel>
+          )}
+
+          {showMeetings && (meetings ?? []).some((m) => m.wikiLink.trim()) && (
+            <FieldLabel label="关联会议">
+              <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2">
+                {(meetings ?? [])
+                  .filter((m) => m.wikiLink.trim())
+                  .map((m) => {
+                    const checked = (form.meetingLinks ?? []).includes(m.wikiLink);
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => toggleMeetingLink(m.wikiLink)}
+                        className={`rounded-[6px] px-2 py-0.5 text-[11.5px] font-medium transition-colors cursor-pointer border ${
+                          checked
+                            ? "bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent)]/30"
+                            : "bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-hairline)] hover:border-[var(--border-strong)]"
+                        }`}
+                      >
+                        {m.date.slice(5)} {m.title}
+                      </button>
+                    );
+                  })}
+              </div>
+            </FieldLabel>
+          )}
+
+          {/* 出差草稿区块 */}
+          {form.tripEnabled !== undefined && (
+            <div className="rounded-[10px] border border-[var(--accent)]/30 bg-[var(--accent-soft)]/45 p-3">
+              <label className="flex items-center gap-2 text-[13px] font-medium text-[var(--accent)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.tripEnabled}
+                  onChange={(e) => set("tripEnabled", e.currentTarget.checked)}
+                  className="accent-[var(--accent)] h-4 w-4 rounded"
+                />
+                <AirplaneTilt size={15} />
+                <span>同时登记出差记录</span>
+              </label>
               {form.tripEnabled && (
-                <Stack gap="xs">
-                  <TextInput
-                    label="出差标题"
-                    value={form.tripTitle ?? ""}
-                    onChange={(e) => set("tripTitle", e.currentTarget.value)}
-                  />
-                  <Group grow>
-                    <TextInput
-                      label="开始日期"
-                      value={form.tripStartDate ?? ""}
-                      onChange={(e) => set("tripStartDate", e.currentTarget.value)}
-                      placeholder="YYYY-MM-DD"
-                      required
+                <div className="mt-2.5 flex flex-col gap-2.5">
+                  <FieldLabel label="出差标题">
+                    <Input
+                      value={form.tripTitle ?? ""}
+                      onChange={(e) => set("tripTitle", e.currentTarget.value)}
                     />
-                    <TextInput
-                      label="结束日期"
-                      value={form.tripEndDate ?? ""}
-                      onChange={(e) => set("tripEndDate", e.currentTarget.value)}
+                  </FieldLabel>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <FieldLabel label="开始日期">
+                      <Input
+                        type="date"
+                        value={form.tripStartDate ?? ""}
+                        onChange={(e) => set("tripStartDate", e.currentTarget.value)}
+                      />
+                    </FieldLabel>
+                    <FieldLabel label="结束日期">
+                      <Input
+                        type="date"
+                        value={form.tripEndDate ?? ""}
+                        onChange={(e) => set("tripEndDate", e.currentTarget.value)}
+                      />
+                    </FieldLabel>
+                  </div>
+                  <FieldLabel label="地点">
+                    <Input
+                      value={form.tripLocation ?? ""}
+                      onChange={(e) => set("tripLocation", e.currentTarget.value)}
                       placeholder="可留空"
                     />
-                  </Group>
-                  <TextInput
-                    label="地点"
-                    value={form.tripLocation ?? ""}
-                    onChange={(e) => set("tripLocation", e.currentTarget.value)}
-                    placeholder="可留空"
-                  />
-                  <Text size="xs" c="dimmed">
-                    确认后任务备注自动带上 [[出差双链]]，与出差记录互链
-                  </Text>
-                </Stack>
+                  </FieldLabel>
+                  <p className="text-[11.5px] text-[var(--text-secondary)]">
+                    确认后任务备注自动附带 [[出差双链]]，与出差记录互链
+                  </p>
+                </div>
               )}
-            </Box>
+            </div>
           )}
-          {/* P2.5 卡 1：相似任务提醒（纯展示、不阻断创建；无相似时不渲染） */}
+
+          {/* 相似任务查重提醒 */}
           {similar.length > 0 && (
-            <Box>
-              <Text size="sm" fw={600} mb={4}>
-                相似任务（{similar.length}）
-              </Text>
-              <Stack gap={4}>
+            <div className="rounded-[10px] border border-[#F2DFBA] bg-[var(--semantic-due-soft)]/70 p-3">
+              <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--semantic-due)] mb-1.5">
+                <WarningCircle size={14} weight="fill" />
+                <span>发现 {similar.length} 条相似任务</span>
+              </div>
+              <div className="flex flex-col gap-1.5">
                 {similar.map((t) => (
-                  <Group key={t.id} gap="xs" wrap="nowrap">
-                    <Text size="sm" style={{ flex: 1 }} lineClamp={1}>
-                      {t.title}
-                    </Text>
-                    <Badge size="sm" variant="light" color={DUP_STATUS[t.status].color}>
-                      {DUP_STATUS[t.status].label}
-                    </Badge>
-                    <Text size="xs" c="dimmed" style={{ flexShrink: 0 }}>
-                      {t.status === "done"
-                        ? `完成 ${t.completedDate ?? ""}`
-                        : t.dueDate
-                          ? `截止 ${t.dueDate}`
-                          : ""}
-                    </Text>
-                  </Group>
+                  <div key={t.id} className="flex items-center justify-between gap-2 text-[12.5px]">
+                    <span className="truncate text-[var(--text-primary)]">{t.title}</span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Badge tone={DUP_STATUS[t.status].tone}>{DUP_STATUS[t.status].label}</Badge>
+                      <span className="text-[11.5px] text-[var(--text-muted)]">
+                        {t.status === "done"
+                          ? `完成 ${t.completedDate ?? ""}`
+                          : t.dueDate
+                            ? `截止 ${t.dueDate}`
+                            : ""}
+                      </span>
+                    </div>
+                  </div>
                 ))}
-              </Stack>
-            </Box>
+              </div>
+            </div>
           )}
-          <Group justify="space-between" align="center" mt="xs">
-            {/* 未配置 AI Key 的温和提示：不阻断录入（v4 红线 5） */}
-            <Text size="xs" c="dimmed">
-              配置 AI 可获得更准的解析（设置页 → AI 配置）
-            </Text>
-            <Group gap="sm">
-              <Button variant="default" onClick={onCancel}>
+
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-divider)]">
+            <span className="text-[11.5px] text-[var(--text-muted)]">
+              配置 AI Key 可获得更准解析（设置 → AI）
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <Button variant="ghost" onClick={onCancel}>
                 取消
               </Button>
               <Button
+                variant="primary"
                 disabled={
                   !form.title.trim() ||
                   (form.tripEnabled === true && !form.tripStartDate?.trim())
@@ -312,9 +333,9 @@ export default function QuickConfirmModal({
               >
                 {confirmLabel}
               </Button>
-            </Group>
-          </Group>
-        </Stack>
+            </div>
+          </div>
+        </div>
       )}
     </Modal>
   );

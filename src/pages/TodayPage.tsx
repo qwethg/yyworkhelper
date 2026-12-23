@@ -1,106 +1,108 @@
 import { useEffect, useMemo, useState } from "react";
+import dayjs from "dayjs";
+import "dayjs/locale/zh-cn";
 import {
-  Alert,
-  Box,
-  Button,
-  Collapse,
-  Group,
-  Paper,
-  ScrollArea,
-  Stack,
-  Text,
-  Title,
-  UnstyledButton,
-} from "@mantine/core";
-import { useAlertStore, useTaskStore } from "../store";
-import { groupTodayTasks, localToday, partitionTodayGroups, restActiveTasks, upcomingWeekTasks, type TodayGroup } from "../lib/today-groups";
-import { digestAlertText } from "../lib/digest-helpers";
+  CalendarDots,
+  CaretDown,
+  CaretRight,
+  Check,
+  CopySimple,
+  SunHorizon,
+} from "@phosphor-icons/react";
+import { api, type Task } from "../api";
+import { useTaskStore } from "../store";
+import {
+  groupTodayTasks,
+  localToday,
+  partitionTodayGroups,
+  restActiveTasks,
+  upcomingWeekTasks,
+  type TodayGroup,
+} from "../lib/today-groups";
 import QuickInput from "../components/QuickInput";
 import TaskRow from "../components/TaskRow";
-import { GroupSection as SharedGroupSection } from "../components/GroupSection";
-import { api, type OverdueDigest, type Task } from "../api";
+import { GroupSection } from "../components/GroupSection";
+import { Button, EmptyState, ErrorBanner } from "../components/ui/primitives";
+import { showToast } from "../components/ui/toast-store";
 
-function GroupSection({ group, today }: { group: TodayGroup; today: string }) {
-  const [opened, setOpened] = useState(group.key !== "doneToday");
+dayjs.locale("zh-cn");
 
-  // 「今日已完成」默认折叠；白卡片分块（UI 易用性优化 2026-08-12）
-  if (group.key === "doneToday") {
-    return (
-      <Paper bg="white" radius={12} px="lg" py="md" withBorder shadow="xs">
-        <UnstyledButton onClick={() => setOpened((o) => !o)} w="100%">
-          <Group gap="xs" mb={opened ? 6 : 0}>
-            <Text fw={700} size="sm" c="dimmed" style={{ letterSpacing: 1 }}>
-              {group.label}
-            </Text>
-            <Text size="xs" c="dimmed">
-              · {group.tasks.length}
-            </Text>
-            <Text size="xs" c="dimmed" ml="auto">
-              {opened ? "收起" : "展开"}
-            </Text>
-          </Group>
-        </UnstyledButton>
-        <Collapse expanded={opened}>
-          <Stack gap={4}>
-            {group.tasks.map((t) => (
-              <TaskRow key={t.id} task={t} today={today} />
-            ))}
-          </Stack>
-        </Collapse>
-      </Paper>
-    );
-  }
-
+/** 可折叠卡片区块（今日已完成 / 其他未完成） */
+function CollapsibleGroup({
+  label,
+  tasks,
+  today,
+  mutedContent = false,
+}: {
+  label: string;
+  tasks: Task[];
+  today: string;
+  mutedContent?: boolean;
+}) {
+  const [opened, setOpened] = useState(false);
   return (
-    <SharedGroupSection label={group.label} count={group.tasks.length}>
+    <section className="rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] shadow-[var(--shadow-card)] px-4 py-2.5">
+      <button
+        type="button"
+        onClick={() => setOpened((o) => !o)}
+        className="flex w-full items-center justify-between gap-2 py-0.5 cursor-pointer text-left"
+      >
+        <div className="flex items-center gap-1.5">
+          <span className="text-[var(--text-muted)]">
+            {opened ? <CaretDown size={13} /> : <CaretRight size={13} />}
+          </span>
+          <span className="text-[12px] font-semibold tracking-[0.05em] text-[var(--text-muted)]">
+            {label}
+          </span>
+          <span className="text-[12px] text-[var(--text-muted)] tabular-nums">
+            {tasks.length}
+          </span>
+        </div>
+        <span className="text-[11.5px] text-[var(--text-muted)]">
+          {opened ? "收起" : "展开"}
+        </span>
+      </button>
+      {opened && (
+        <div
+          className={`mt-2 pt-1.5 border-t border-[var(--border-divider)] divide-y divide-[var(--border-divider)] ${
+            mutedContent ? "opacity-65" : ""
+          }`}
+        >
+          {tasks.map((t) => (
+            <TaskRow key={t.id} task={t} today={today} />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function TodayGroupCard({ group, today }: { group: TodayGroup; today: string }) {
+  if (group.key === "doneToday") {
+    return <CollapsibleGroup label={group.label} tasks={group.tasks} today={today} />;
+  }
+  const colorMap: Partial<Record<TodayGroup["key"], string>> = {
+    highPriority: "var(--warm)",
+    inProgress: "var(--accent)",
+  };
+  return (
+    <GroupSection
+      label={group.label}
+      count={group.tasks.length}
+      accentColor={colorMap[group.key]}
+    >
       {group.tasks.map((t) => (
         <TaskRow key={t.id} task={t} today={today} />
       ))}
-    </SharedGroupSection>
+    </GroupSection>
   );
 }
 
-/** 「其他未完成」备选区：默认收起的折叠卡，展开内容淡化（备选，不强提醒） */
-function RestActiveSection({ tasks, today }: { tasks: Task[]; today: string }) {
-  const [opened, setOpened] = useState(false);
-
-  return (
-    <Paper bg="white" radius={12} px="lg" py="md" withBorder shadow="xs">
-      <UnstyledButton onClick={() => setOpened((o) => !o)} w="100%">
-        <Group gap="xs" mb={opened ? 6 : 0}>
-          <Text fw={700} size="sm" c="dimmed" style={{ letterSpacing: 1 }}>
-            其他未完成
-          </Text>
-          <Text size="xs" c="dimmed">
-            · {tasks.length}
-          </Text>
-          <Text size="xs" c="dimmed" ml="auto">
-            {opened ? "收起" : "展开"}
-          </Text>
-        </Group>
-      </UnstyledButton>
-      <Collapse expanded={opened}>
-        <Box style={{ opacity: 0.55 }}>
-          <Stack gap={4}>
-            {tasks.map((t) => (
-              <TaskRow key={t.id} task={t} today={today} />
-            ))}
-          </Stack>
-        </Box>
-      </Collapse>
-    </Paper>
-  );
-}
-
-/** 卡 4：今日视图（正式首页）。分组逻辑在 src/lib/today-groups.ts。 */
+/** 今日视图（聚焦执行台：移除重复红色 Alert，用精致左侧导引色条凸显要事） */
 export default function TodayPage() {
   const { tasks, loading, error, loadAll } = useTaskStore();
-  // 卡 8：速报复制反馈（"已复制"提示 2 秒后自动消失）
   const [copied, setCopied] = useState(false);
-  // P3 卡 1：启动时查一次逾期/阻塞摘要；关闭标记在内存（本次会话不再弹）
-  const [digest, setDigest] = useState<OverdueDigest | null>(null);
-  const digestDismissed = useAlertStore((s) => s.digestDismissed);
-  const dismissDigest = useAlertStore((s) => s.dismissDigest);
+
   const today = useMemo(() => localToday(), []);
   const groups = useMemo(() => groupTodayTasks(tasks, today), [tasks, today]);
   const { important, rest } = useMemo(() => partitionTodayGroups(groups), [groups]);
@@ -112,128 +114,135 @@ export default function TodayPage() {
     void loadAll();
   }, [loadAll]);
 
-  // P3 卡 1：启动时调用一次 overdue_digest（系统通知由 Rust 侧启动时另行发送）
-  useEffect(() => {
-    api
-      .overdueDigest()
-      .then(setDigest)
-      .catch(() => setDigest(null)); // 摘要失败静默，不影响今日页
-  }, []);
-
-  const digestText = digest ? digestAlertText(digest) : "";
-
-  /** 卡 8：生成今日速报（Rust 渲染）→ 复制到剪贴板 → "已复制"提示 */
   const handleBrief = async () => {
     try {
       const text = await api.renderTodayBrief();
       await api.copyText(text);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      showToast("今日速报已复制，可粘贴到微信", "success");
+      window.setTimeout(() => setCopied(false), 2200);
     } catch (e) {
-      useTaskStore.setState({ error: String(e) });
+      showToast(`生成速报失败：${String(e)}`, "error");
     }
   };
 
   return (
-    <ScrollArea h="100vh">
-      <Box maw={760} mx="auto" p="md">
-        <Group mb="md" justify="space-between">
-          <Group>
-            <Title order={3}>今日</Title>
-            <Text size="sm" c="dimmed">
-              {today}
-            </Text>
-          </Group>
-          <Group gap="xs">
-            {copied && (
-              <Text size="sm" c="green">
-                已复制
-              </Text>
-            )}
-            <Button size="compact-sm" variant="light" onClick={() => void handleBrief()}>
-              生成今日速报
-            </Button>
-          </Group>
-        </Group>
-        {/* W1：焦点录入框，标题下方第一位（逻辑已抽取为共享组件 QuickInput）；挂载即聚焦 */}
-        <QuickInput autoFocus />
-        {/* P3 卡 1：逾期/阻塞提醒条（柔和：白底描边 + 可关闭；关闭标记仅内存，本次会话不再弹） */}
-        {digestText && !digestDismissed && (
-          <Alert
-            variant="outline"
-            color={digest && digest.overdueCount > 0 ? "red" : "orange"}
-            withCloseButton
-            onClose={dismissDigest}
-            mb="md"
-            bg="white"
+    <div className="h-full overflow-y-auto">
+      <div className="mx-auto max-w-[820px] px-7 py-6 flex flex-col gap-5">
+        {/* 页头 */}
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-baseline gap-3">
+            <h1 className="text-[24px] font-bold tracking-[-0.025em] text-[var(--text-primary)]">
+              今日
+            </h1>
+            <span className="text-[13px] font-mono text-[var(--text-muted)]">
+              {dayjs(today).format("M月D日 dddd")}
+            </span>
+          </div>
+          <Button
+            variant={copied ? "soft" : "secondary"}
+            size="sm"
+            onClick={() => void handleBrief()}
           >
-            {digestText}
-          </Alert>
-        )}
-        {error && <Text c="red">出错：{error}</Text>}
-        {loading && <Text c="dimmed">加载中…</Text>}
+            {copied ? <Check size={14} weight="bold" /> : <CopySimple size={14} />}
+            <span>{copied ? "已复制" : "生成今日速报"}</span>
+          </Button>
+        </div>
+
+        {/* 顶部焦点快速录入 */}
+        <QuickInput autoFocus />
+
+        {error && <ErrorBanner message={`出错：${error}`} />}
+
         {!loading && groups.length === 0 && upcoming.length === 0 && restActive.length === 0 && (
-          <Text c="dimmed" size="sm">
-            今天暂无任务，从上方输入框开始吧。
-          </Text>
+          <EmptyState
+            icon={<SunHorizon size={22} weight="duotone" />}
+            title="今天还没有待办"
+            description="在上方命令舱说一句话，或按 Ctrl+V 粘贴截图即可快速记下来。"
+          />
         )}
-        <Stack gap="lg">
-          {/* 要事卡：逾期 + 今日到期合并展示（展示层合并，分组/速报口径不变） */}
+
+        <div className="flex flex-col gap-4 pb-6">
+          {/* 要事卡：合并逾期与今日到期，内部细导引色条区分 */}
           {important.length > 0 && (
-            <Paper bg="white" radius={12} px="lg" py="md" withBorder shadow="xs">
-              <Group gap={6} mb={8}>
-                <Text fw={700} size="sm" c="dark.8" style={{ letterSpacing: 1 }}>
+            <section className="rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] shadow-[var(--shadow-card)] px-4 py-3.5">
+              <div className="flex items-center gap-2 mb-3">
+                <span className="text-[12px] font-semibold tracking-[0.06em] text-[var(--text-primary)]">
                   要事
-                </Text>
-                <Text size="xs" c="dimmed">
-                  · {importantCount}
-                </Text>
-              </Group>
-              {important.map((g, gi) => (
-                <Box key={g.key} mt={gi > 0 ? "sm" : 0}>
-                  <Text
-                    fw={700}
-                    size="xs"
-                    c={g.key === "overdue" ? "red" : "teal"}
-                    mb={4}
-                    style={{ letterSpacing: 2 }}
-                  >
-                    {g.label}
-                  </Text>
-                  <Stack gap={4}>
-                    {g.tasks.map((t) => (
-                      <TaskRow key={t.id} task={t} today={today} />
-                    ))}
-                  </Stack>
-                </Box>
-              ))}
-            </Paper>
+                </span>
+                <span className="rounded-[6px] bg-[var(--bg-subtle)] px-1.5 py-0.2 text-[11.5px] font-medium text-[var(--text-secondary)] tabular-nums">
+                  {importantCount}
+                </span>
+              </div>
+              <div className="flex flex-col gap-4">
+                {important.map((g) => {
+                  const isOverdue = g.key === "overdue";
+                  return (
+                    <div
+                      key={g.key}
+                      className="pl-3 border-l-[3px]"
+                      style={{
+                        borderColor: isOverdue
+                          ? "var(--semantic-overdue)"
+                          : "var(--semantic-due)",
+                      }}
+                    >
+                      <div className="flex items-center gap-1.5 mb-1">
+                        <span
+                          className="text-[11.5px] font-semibold tracking-[0.05em]"
+                          style={{
+                            color: isOverdue
+                              ? "var(--semantic-overdue)"
+                              : "var(--semantic-due)",
+                          }}
+                        >
+                          {g.label}
+                        </span>
+                        <span className="text-[11.5px] text-[var(--text-muted)] tabular-nums">
+                          {g.tasks.length}
+                        </span>
+                      </div>
+                      <div className="divide-y divide-[var(--border-divider)]">
+                        {g.tasks.map((t) => (
+                          <TaskRow key={t.id} task={t} today={today} />
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
           )}
-          {/* 未来一周：仅非空时渲染（要事卡之后、其余分组之前） */}
+
+          {/* 未来一周 */}
           {upcoming.length > 0 && (
-            <Paper bg="white" radius={12} px="lg" py="md" withBorder shadow="xs">
-              <Group gap={6} mb={8}>
-                <Text fw={700} size="sm" c="dark.8" style={{ letterSpacing: 1 }}>
-                  🗓 未来一周
-                </Text>
-                <Text size="xs" c="dimmed">
-                  · {upcoming.length}
-                </Text>
-              </Group>
-              <Stack gap={4}>
-                {upcoming.map((t) => (
-                  <TaskRow key={t.id} task={t} today={today} />
-                ))}
-              </Stack>
-            </Paper>
+            <GroupSection
+              label="未来一周"
+              count={upcoming.length}
+              icon={<CalendarDots size={14} />}
+            >
+              {upcoming.map((t) => (
+                <TaskRow key={t.id} task={t} today={today} />
+              ))}
+            </GroupSection>
           )}
+
+          {/* 其余今日分组（高优 / 进行中 / 今日已完成） */}
           {rest.map((g) => (
-            <GroupSection key={g.key} group={g} today={today} />
+            <TodayGroupCard key={g.key} group={g} today={today} />
           ))}
-          {/* 其他未完成：备选区，默认收起，内容淡化（仅非空时渲染） */}
-          {restActive.length > 0 && <RestActiveSection tasks={restActive} today={today} />}
-        </Stack>
-      </Box>
-    </ScrollArea>
+
+          {/* 其他未完成：安静折叠备选 */}
+          {restActive.length > 0 && (
+            <CollapsibleGroup
+              label="其他未完成"
+              tasks={restActive}
+              today={today}
+              mutedContent
+            />
+          )}
+        </div>
+      </div>
+    </div>
   );
 }

@@ -1,97 +1,65 @@
 import { useEffect, useMemo, useState } from "react";
-import { Badge, Box, Flex, Group, ScrollArea, Stack, Text, Title, UnstyledButton } from "@mantine/core";
+import { ArrowRight, LinkSimple, MapPin } from "@phosphor-icons/react";
 import type { Meeting, Trip } from "../api";
 import { useMeetingStore, useNavStore, useTaskStore, useTripStore } from "../store";
-import { sortedWikiLinks, wikiLinkIndex, type WikiLinkEntry } from "../lib/wikilink-helpers";
+import { sortedWikiLinks, wikiLinkIndex } from "../lib/wikilink-helpers";
 import { tripDateRange } from "../lib/trip-helpers";
 import { localToday } from "../lib/today-groups";
 import TaskRow from "../components/TaskRow";
 import { GroupSection } from "../components/GroupSection";
+import { MasterDetailLayout, MasterListItem } from "../components/ui/MasterDetailLayout";
+import { Badge, EmptyState, ErrorBanner } from "../components/ui/primitives";
 
-function WikiLinkNavItem({
-  entry,
-  selected,
-  onSelect,
-}: {
-  entry: WikiLinkEntry;
-  selected: boolean;
-  onSelect: () => void;
-}) {
-  return (
-    <UnstyledButton
-      onClick={onSelect}
-      px="xs"
-      py={6}
-      style={(theme) => ({
-        display: "block",
-        width: "100%",
-        borderRadius: theme.radius.sm,
-        backgroundColor: selected ? theme.colors.gray[2] : undefined,
-      })}
-    >
-      <Group gap="xs" wrap="nowrap">
-        <Text size="sm" style={{ flex: 1 }} truncate>
-          [[{entry.topic}]]
-        </Text>
-        <Badge size="sm" color="teal" variant="light" circle>
-          {entry.count}
-        </Badge>
-      </Group>
-    </UnstyledButton>
-  );
-}
-
-/** 会议引用行：标题/日期/类型，点击跳会议页并定位到该会议 */
 function MeetingRefRow({ meeting, onJump }: { meeting: Meeting; onJump: () => void }) {
   return (
-    <UnstyledButton onClick={onJump} style={{ display: "block", width: "100%" }}>
-      <Group gap="sm" wrap="nowrap" py={2}>
-        <Text size="sm" c="dimmed" style={{ flexShrink: 0 }}>
-          {meeting.date}
-        </Text>
-        <Badge size="sm" variant="light" color="teal">
-          {meeting.type}
-        </Badge>
-        <Text size="sm" style={{ flex: 1 }} lineClamp={1}>
-          {meeting.title}
-        </Text>
-        <Text size="xs" c="dimmed" style={{ flexShrink: 0 }}>
-          跳到会议 →
-        </Text>
-      </Group>
-    </UnstyledButton>
+    <button
+      type="button"
+      onClick={onJump}
+      className="flex w-full items-center gap-2.5 py-2.5 text-left hover:bg-[var(--bg-subtle)]/50 -mx-2 px-2 rounded-[7px] transition-colors cursor-pointer"
+    >
+      <span className="font-mono text-[12px] text-[var(--text-muted)] shrink-0 tabular-nums">
+        {meeting.date}
+      </span>
+      <Badge tone="accent">{meeting.type}</Badge>
+      <span className="flex-1 truncate text-[13.5px] font-medium text-[var(--text-primary)]">
+        {meeting.title}
+      </span>
+      <span className="inline-flex items-center gap-1 text-[11.5px] text-[var(--accent)] shrink-0">
+        前往会议
+        <ArrowRight size={11} />
+      </span>
+    </button>
   );
 }
 
-/** 出差引用行：标题/日期区间/地点，点击跳出差页并定位到该出差（Phase 5 · D 卡） */
 function TripRefRow({ trip, onJump }: { trip: Trip; onJump: () => void }) {
   return (
-    <UnstyledButton onClick={onJump} style={{ display: "block", width: "100%" }}>
-      <Group gap="sm" wrap="nowrap" py={2}>
-        <Text size="sm" c="dimmed" style={{ flexShrink: 0 }}>
-          {tripDateRange(trip)}
-        </Text>
-        <Text size="sm" style={{ flex: 1 }} lineClamp={1}>
-          {trip.title}
-        </Text>
-        {trip.location && (
-          <Text size="xs" c="dimmed" style={{ flexShrink: 0 }} lineClamp={1}>
-            {trip.location}
-          </Text>
-        )}
-        <Text size="xs" c="dimmed" style={{ flexShrink: 0 }}>
-          跳到出差 →
-        </Text>
-      </Group>
-    </UnstyledButton>
+    <button
+      type="button"
+      onClick={onJump}
+      className="flex w-full items-center gap-2.5 py-2.5 text-left hover:bg-[var(--bg-subtle)]/50 -mx-2 px-2 rounded-[7px] transition-colors cursor-pointer"
+    >
+      <span className="font-mono text-[12px] text-[var(--text-muted)] shrink-0 tabular-nums">
+        {tripDateRange(trip)}
+      </span>
+      <span className="flex-1 truncate text-[13.5px] font-medium text-[var(--text-primary)]">
+        {trip.title}
+      </span>
+      {trip.location && (
+        <span className="inline-flex items-center gap-0.5 text-[12px] text-[var(--text-muted)] shrink-0">
+          <MapPin size={12} />
+          {trip.location}
+        </span>
+      )}
+      <span className="inline-flex items-center gap-1 text-[11.5px] text-[var(--warm)] shrink-0">
+        前往出差
+        <ArrowRight size={11} />
+      </span>
+    </button>
   );
 }
 
-/**
- * P3 卡 8：双链页（零新表派生）。提取/索引逻辑在 src/lib/wikilink-helpers.ts。
- * 左侧双链列表按引用数降序；右侧引用该双链的任务 + 会议 + 出差列表（Phase 5 · D 卡）；
- * 会议/出差引用点击分别跳会议页/出差页定位。
- */
+/** 双链索引页（统一 MasterDetail 双栏，聚合任务 / 会议 / 出差） */
 export default function WikilinksPage() {
   const { tasks, loadAll } = useTaskStore();
   const { meetings, loading, error, loadMeetings, requestFocusMeeting } = useMeetingStore();
@@ -100,7 +68,7 @@ export default function WikilinksPage() {
   const focusWikiTopic = useNavStore((s) => s.focusWikiTopic);
   const clearFocusWikiTopic = useNavStore((s) => s.clearFocusWikiTopic);
   const [selectedTopic, setSelectedTopic] = useState<string | null>(null);
-
+  const [query, setQuery] = useState("");
   const today = useMemo(() => localToday(), []);
 
   useEffect(() => {
@@ -113,8 +81,9 @@ export default function WikilinksPage() {
     () => sortedWikiLinks(wikiLinkIndex(tasks, meetings, trips)),
     [tasks, meetings, trips],
   );
+  const q = query.trim().toLowerCase();
+  const filtered = links.filter((l) => !q || l.topic.toLowerCase().includes(q));
 
-  // 消费双链定位信号（[[主题]] 点击跳入）：数据可能还没加载完，等主题出现在索引里再选中
   useEffect(() => {
     if (!focusWikiTopic) return;
     if (!links.some((l) => l.topic === focusWikiTopic)) return;
@@ -122,59 +91,58 @@ export default function WikilinksPage() {
     clearFocusWikiTopic();
   }, [focusWikiTopic, links, clearFocusWikiTopic]);
 
-  // 默认选中第一个双链；选中项消失（改名/删除）时回落
-  const selected = links.find((l) => l.topic === selectedTopic) ?? links[0] ?? null;
-
-  const jumpToMeeting = (id: string) => {
-    requestFocusMeeting(id);
-    setPage("meetings");
-  };
-
-  const jumpToTrip = (id: number) => {
-    requestFocusTrip(id);
-    setPage("trips");
-  };
+  const selected = links.find((l) => l.topic === selectedTopic) ?? filtered[0] ?? links[0] ?? null;
 
   return (
-    <Flex h="100vh">
-      <Box
-        w={260}
-        p="xs"
-        style={{ borderRight: "1px solid var(--mantine-color-gray-3)", flexShrink: 0 }}
-      >
-        <ScrollArea h="100%">
-          <Text fw={700} p="xs" mb={4}>
-            双链
-          </Text>
-          {links.length === 0 && !loading && (
-            <Text c="dimmed" size="sm" p="xs">
-              暂无双链（在任务或会议里写 [[主题]] 后自动出现）。
-            </Text>
+    <MasterDetailLayout
+      title="双链"
+      searchValue={query}
+      onSearchChange={setQuery}
+      searchPlaceholder="搜索 [[主题]]…"
+      sidebar={
+        <div className="flex flex-col gap-0.5">
+          {filtered.length === 0 && !loading && (
+            <p className="px-2 py-8 text-center text-[12.5px] text-[var(--text-muted)]">
+              暂无双链主题
+            </p>
           )}
-          <Stack gap={2}>
-            {links.map((l) => (
-              <WikiLinkNavItem
-                key={l.topic}
-                entry={l}
-                selected={selected?.topic === l.topic}
-                onSelect={() => setSelectedTopic(l.topic)}
-              />
-            ))}
-          </Stack>
-        </ScrollArea>
-      </Box>
-      <ScrollArea style={{ flex: 1 }} p="md">
-        {error && <Text c="red">出错：{error}</Text>}
-        {loading && <Text c="dimmed">加载中…</Text>}
+          {filtered.map((l) => (
+            <MasterListItem
+              key={l.topic}
+              selected={selected?.topic === l.topic}
+              onClick={() => setSelectedTopic(l.topic)}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="flex-1 truncate text-[12.5px] font-mono">
+                  [[{l.topic}]]
+                </span>
+                <span className="rounded-[5px] bg-[var(--accent-soft)] px-1.5 py-[1px] text-[11px] font-semibold text-[var(--accent)] tabular-nums shrink-0">
+                  {l.count}
+                </span>
+              </div>
+            </MasterListItem>
+          ))}
+        </div>
+      }
+    >
+      <div className="mx-auto max-w-[860px] px-7 py-6 flex flex-col gap-5">
+        {error && <ErrorBanner message={`出错：${error}`} />}
+        {!loading && !selected && (
+          <EmptyState
+            icon={<LinkSimple size={22} />}
+            title="暂无双链"
+            description="在任务、会议纪要或出差备注中写 [[主题]] 后会自动聚合在此。"
+          />
+        )}
         {selected && (
           <>
-            <Group mb="lg">
-              <Title order={3}>[[{selected.topic}]]</Title>
-              <Badge variant="light" color="teal">
-                {selected.count} 处引用
-              </Badge>
-            </Group>
-            <Stack gap="lg">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 className="text-[20px] font-bold font-mono tracking-[-0.01em] text-[var(--text-primary)]">
+                [[{selected.topic}]]
+              </h2>
+              <Badge tone="accent">{selected.count} 处引用</Badge>
+            </div>
+            <div className="flex flex-col gap-4 pb-6">
               {selected.tasks.length > 0 && (
                 <GroupSection label="任务" count={selected.tasks.length}>
                   {selected.tasks.map((t) => (
@@ -183,23 +151,37 @@ export default function WikilinksPage() {
                 </GroupSection>
               )}
               {selected.meetings.length > 0 && (
-                <GroupSection label="会议" count={selected.meetings.length}>
+                <GroupSection label="会议" count={selected.meetings.length} accentColor="var(--accent)">
                   {selected.meetings.map((m) => (
-                    <MeetingRefRow key={m.id} meeting={m} onJump={() => jumpToMeeting(m.id)} />
+                    <MeetingRefRow
+                      key={m.id}
+                      meeting={m}
+                      onJump={() => {
+                        requestFocusMeeting(m.id);
+                        setPage("meetings");
+                      }}
+                    />
                   ))}
                 </GroupSection>
               )}
               {selected.trips.length > 0 && (
-                <GroupSection label="出差" count={selected.trips.length}>
+                <GroupSection label="出差" count={selected.trips.length} accentColor="var(--warm)">
                   {selected.trips.map((t) => (
-                    <TripRefRow key={t.id} trip={t} onJump={() => jumpToTrip(t.id)} />
+                    <TripRefRow
+                      key={t.id}
+                      trip={t}
+                      onJump={() => {
+                        requestFocusTrip(t.id);
+                        setPage("trips");
+                      }}
+                    />
                   ))}
                 </GroupSection>
               )}
-            </Stack>
+            </div>
           </>
         )}
-      </ScrollArea>
-    </Flex>
+      </div>
+    </MasterDetailLayout>
   );
 }

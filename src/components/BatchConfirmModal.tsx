@@ -1,18 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import {
-  Autocomplete,
-  Badge,
-  Button,
-  Checkbox,
-  Group,
-  Modal,
-  ScrollArea,
-  Select,
-  Stack,
-  Text,
-  TextInput,
-  Tooltip,
-} from "@mantine/core";
+import { AirplaneTilt, WarningCircle } from "@phosphor-icons/react";
 import type { ParsedTask, Task } from "../api";
 import { findSimilarTasks } from "../lib/dup-helpers";
 import {
@@ -21,20 +8,26 @@ import {
   type QuickFormValues,
 } from "../lib/quick-input";
 import { localToday } from "../lib/today-groups";
+import {
+  Badge,
+  Button,
+  ComboboxInput,
+  Input,
+  Modal,
+  NativeSelect,
+  Tooltip,
+} from "./ui/primitives";
 
 interface Props {
   opened: boolean;
-  /** 拆解出的任务列表（AI 或规则引擎逐行降级，同一 ParsedTask 中间格式） */
   items: ParsedTask[];
-  /** 全量任务（P2.5 卡 1 查重数据源，纯展示不阻断） */
   tasks: Task[];
-  /** 已有项目名，供项目字段联想 */
   projectNames: string[];
   onConfirm: (selected: QuickFormValues[]) => void;
   onCancel: () => void;
 }
 
-/** P2.5 卡 5：多行粘贴拆解的批量确认弹窗。逐条勾选、行内直接编辑，确认后批量创建。 */
+/** 多行粘贴 / 截图拆解后的批量确认弹窗 */
 export default function BatchConfirmModal({
   opened,
   items,
@@ -47,7 +40,6 @@ export default function BatchConfirmModal({
   const [checked, setChecked] = useState<boolean[]>([]);
   const today = useMemo(() => localToday(), []);
 
-  // 每次打开用最新解析结果重置草稿，默认全选
   useEffect(() => {
     if (opened) {
       setDrafts(items.map(parsedToForm));
@@ -68,131 +60,129 @@ export default function BatchConfirmModal({
     key: K,
     value: QuickFormValues[K],
   ) =>
-    setDrafts((ds) =>
-      ds.map((d, j) => (j === i ? { ...d, [key]: value } : d)),
-    );
+    setDrafts((ds) => ds.map((d, j) => (j === i ? { ...d, [key]: value } : d)));
 
   return (
     <Modal
-      opened={opened}
+      open={opened}
       onClose={onCancel}
       title={`拆解出 ${items.length} 条任务，可直接编辑`}
-      centered
       size="xl"
     >
-      <ScrollArea.Autosize mah="65vh">
-        <Stack gap="md">
-          {drafts.map((d, i) => {
-            // 随编辑实时查重（纯展示，不阻断创建）
-            const similar = findSimilarTasks(tasks, d.title, d.projectTag, today);
-            const unknownProject =
-              d.projectTag.trim() !== "" && !projectNames.includes(d.projectTag.trim());
-            const hasMeta =
-              similar.length > 0 ||
-              d.phase !== "" ||
-              d.actionType !== "" ||
-              d.contactsText.trim() !== "";
-            return (
-              <Group key={i} gap="sm" wrap="nowrap" align="flex-start">
-                <Checkbox
-                  mt={6}
-                  checked={checked[i] ?? false}
-                  onChange={() => toggle(i)}
-                  aria-label={`勾选第 ${i + 1} 条`}
+      <div className="flex flex-col gap-3 max-h-[60vh] overflow-y-auto pr-1">
+        {drafts.map((d, i) => {
+          const similar = findSimilarTasks(tasks, d.title, d.projectTag, today);
+          const unknownProject =
+            d.projectTag.trim() !== "" && !projectNames.includes(d.projectTag.trim());
+          const hasMeta =
+            similar.length > 0 ||
+            d.phase !== "" ||
+            d.actionType !== "" ||
+            d.contactsText.trim() !== "" ||
+            d.tripEnabled;
+          return (
+            <div
+              key={i}
+              className="flex items-start gap-3 rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3"
+            >
+              <input
+                type="checkbox"
+                checked={checked[i] ?? false}
+                onChange={() => toggle(i)}
+                aria-label={`勾选第 ${i + 1} 条`}
+                className="mt-2 h-4 w-4 accent-[var(--accent)] cursor-pointer shrink-0"
+              />
+              <div className="flex-1 min-w-0 flex flex-col gap-2">
+                <Input
+                  value={d.title}
+                  onChange={(e) => setDraft(i, "title", e.currentTarget.value)}
+                  hasError={!d.title.trim()}
+                  placeholder="标题不能为空"
+                  aria-label={`第 ${i + 1} 条标题`}
                 />
-                <Stack gap={4} style={{ flex: 1, minWidth: 0 }}>
-                  <TextInput
-                    value={d.title}
-                    onChange={(e) => setDraft(i, "title", e.currentTarget.value)}
-                    error={!d.title.trim() ? "标题不能为空" : undefined}
-                    aria-label={`第 ${i + 1} 条标题`}
+                <div className="flex items-center gap-2">
+                  <ComboboxInput
+                    value={d.projectTag}
+                    onChange={(v) => setDraft(i, "projectTag", v)}
+                    options={projectNames}
+                    placeholder="收集箱"
+                    hasError={unknownProject}
+                    ariaLabel={`第 ${i + 1} 条项目`}
+                    className="flex-1"
                   />
-                  <Group gap="xs" wrap="nowrap">
-                    <Autocomplete
-                      data={projectNames}
-                      value={d.projectTag}
-                      onChange={(v) => setDraft(i, "projectTag", v)}
-                      placeholder="收集箱"
-                      error={unknownProject ? "未识别项目" : undefined}
-                      style={{ flex: 1 }}
-                      aria-label={`第 ${i + 1} 条项目`}
-                    />
-                    <TextInput
-                      w={130}
-                      value={d.dueDate}
-                      onChange={(e) => setDraft(i, "dueDate", e.currentTarget.value)}
-                      placeholder="截止 YYYY-MM-DD"
-                      aria-label={`第 ${i + 1} 条截止日`}
-                    />
-                    <Select
-                      w={84}
-                      data={PRIORITY_OPTIONS}
-                      value={d.priority}
-                      onChange={(v) =>
-                        setDraft(
-                          i,
-                          "priority",
-                          (v as QuickFormValues["priority"]) ?? "medium",
-                        )
-                      }
-                      aria-label={`第 ${i + 1} 条优先级`}
-                    />
-                  </Group>
-                  {/* 解析结果徽标：阶段/动作类型/联系人保持解析值展示；疑重复随编辑实时算 */}
-                  {hasMeta && (
-                    <Group gap={6}>
-                      {similar.length > 0 && (
-                        <Tooltip
-                          label={`相似任务：${similar.map((t) => t.title).join("；")}`}
-                          withArrow
-                          multiline
-                          w={260}
-                        >
-                          <Badge size="sm" color="orange" variant="light">
+                  <Input
+                    type="date"
+                    value={d.dueDate}
+                    onChange={(e) => setDraft(i, "dueDate", e.currentTarget.value)}
+                    aria-label={`第 ${i + 1} 条截止日`}
+                    className="w-[144px] shrink-0"
+                  />
+                  <NativeSelect
+                    value={d.priority}
+                    onChange={(e) =>
+                      setDraft(
+                        i,
+                        "priority",
+                        (e.currentTarget.value as QuickFormValues["priority"]) ?? "medium",
+                      )
+                    }
+                    aria-label={`第 ${i + 1} 条优先级`}
+                    className="w-[74px] shrink-0"
+                  >
+                    {PRIORITY_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </div>
+                {hasMeta && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {similar.length > 0 && (
+                      <Tooltip content={`相似任务：${similar.map((t) => t.title).join("；")}`}>
+                        <span>
+                          <Badge tone="due">
+                            <WarningCircle size={12} weight="fill" />
                             疑重复 {similar.length}
                           </Badge>
-                        </Tooltip>
-                      )}
-                      {d.phase && (
-                        <Badge size="sm" variant="light" color="gray">
-                          {d.phase}
-                        </Badge>
-                      )}
-                      <Badge size="sm" variant="light" color="gray">
-                        {d.actionType}
+                        </span>
+                      </Tooltip>
+                    )}
+                    {unknownProject && <Badge tone="overdue">新项目</Badge>}
+                    {d.phase && <Badge tone="neutral">{d.phase}</Badge>}
+                    {d.actionType && <Badge tone="neutral">{d.actionType}</Badge>}
+                    {d.contactsText.trim() && (
+                      <span className="text-[11.5px] text-[var(--text-muted)]">
+                        {d.contactsText}
+                      </span>
+                    )}
+                    {d.tripEnabled && (
+                      <Badge tone="accent">
+                        <AirplaneTilt size={12} />
+                        出差 {d.tripStartDate}
+                        {d.tripEndDate ? ` ~ ${d.tripEndDate}` : ""}
+                        {d.tripLocation ? ` · ${d.tripLocation}` : ""}
                       </Badge>
-                      {d.contactsText.trim() && (
-                        <Text size="xs" c="dimmed">
-                          {d.contactsText}
-                        </Text>
-                      )}
-                      {/* 出差草稿：批量行不展开编辑，徽标提示将随任务一并登记 */}
-                      {d.tripEnabled && (
-                        <Badge size="sm" variant="light" color="teal">
-                          出差 {d.tripStartDate}
-                          {d.tripEndDate ? ` ~ ${d.tripEndDate}` : ""}
-                          {d.tripLocation ? ` · ${d.tripLocation}` : ""}
-                        </Badge>
-                      )}
-                    </Group>
-                  )}
-                </Stack>
-              </Group>
-            );
-          })}
-        </Stack>
-      </ScrollArea.Autosize>
-      <Group justify="flex-end" gap="sm" mt="xs">
-        <Button variant="default" onClick={onCancel}>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div className="flex items-center justify-end gap-2 mt-4 pt-3 border-t border-[var(--border-divider)]">
+        <Button variant="ghost" onClick={onCancel}>
           取消
         </Button>
         <Button
+          variant="primary"
           disabled={selectedCount === 0 || hasEmptyCheckedTitle}
           onClick={() => onConfirm(drafts.filter((_, i) => checked[i] ?? false))}
         >
           创建选中 {selectedCount} 条
         </Button>
-      </Group>
+      </div>
     </Modal>
   );
 }

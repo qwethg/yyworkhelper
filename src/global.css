@@ -1,5 +1,270 @@
-/* P2.5 卡 6：全局补充样式（不嵌字体） */
-/* 数字等宽回退：日期/计数等数字场景对齐，避免跳动 */
-body {
-  font-variant-numeric: tabular-nums;
+@import "tailwindcss";
+
+/* 暖砂与松烟墨（Pine & Warm Stone）设计令牌 —— 全站唯一主题源 */
+:root {
+  --font-sans: "Inter", "MiSans", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+
+  /* 表面层阶：暖砂纸石底 → 温润象牙画布 → 净白卡片 */
+  --bg-canvas: #EFECE6;
+  --bg-surface: #FBF9F5;
+  --bg-elevated: #FFFFFF;
+  --bg-subtle: #F3EFE8;
+  --bg-hover: #EDE8DF;
+
+  /* 极细微暖墨边框 */
+  --border-hairline: rgba(28, 27, 24, 0.08);
+  --border-strong: rgba(28, 27, 24, 0.14);
+  --border-divider: rgba(28, 27, 24, 0.055);
+
+  /* 文字三级 */
+  --text-primary: #1C1B18;
+  --text-secondary: #57534C;
+  --text-muted: #8C857B;
+
+  /* 唯一主强调色：松烟青墨 */
+  --accent: #1F5E5B;
+  --accent-hover: #184C4A;
+  --accent-soft: #E6F1F0;
+  --accent-ring: rgba(31, 94, 91, 0.22);
+
+  /* 情绪与庆功点缀：赤陶暖橘 */
+  --warm: #C86D3B;
+  --warm-soft: #FBF0E9;
+
+  /* 低饱和精准语义色 */
+  --semantic-overdue: #C83E3B;
+  --semantic-overdue-soft: #FCEEEC;
+  --semantic-due: #B87314;
+  --semantic-due-soft: #FDF5E6;
+  --semantic-blocked: #6B5B95;
+  --semantic-blocked-soft: #F3F0F8;
+  --semantic-done: #2B7A4B;
+  --semantic-done-soft: #EBF6EF;
+
+  /* 暖墨漫射阴影 */
+  --shadow-canvas: 0 1px 3px rgba(28, 27, 24, 0.04), 0 0 0 1px rgba(28, 27, 24, 0.06);
+  --shadow-card: 0 1px 2px rgba(28, 27, 24, 0.04);
+  --shadow-card-hover: 0 4px 12px rgba(28, 27, 24, 0.06);
+  --shadow-float: 0 12px 32px rgba(28, 27, 24, 0.11), 0 2px 6px rgba(28, 27, 24, 0.05);
+
+  /* 系统级圆角与 z-index 阶梯 */
+  --z-sticky: 20;
+  --z-overlay: 40;
+  --z-modal: 50;
+  --z-popover: 60;
+  --z-tooltip: 70;
+  --z-toast: 80;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.55;
+    color: var(--text-primary);
+    background: var(--bg-canvas);
+    /* 数字等宽对齐：日期/计数/进度不跳动 */
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* 统一键盘焦点环 */
+  :focus-visible {
+    outline: 2px solid var(--accent-ring);
+    outline-offset: 1px;
+  }
+
+  code,
+  kbd,
+  pre,
+  .font-mono {
+    font-family: var(--font-mono);
+  }
+}
+
+/* 细润暖色滚动条 */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(28, 27, 24, 0.14);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(28, 27, 24, 0.24);
+}
+
+/* AI 解析流光动画（QuickInput 顶部细线） */
+@keyframes shimmer-bar {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+.animate-shimmer-bar {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--accent-soft) 25%,
+    var(--accent) 50%,
+    var(--warm) 68%,
+    transparent 100%
+  );
+  background-size: 200% 100%;
+  animation: shimmer-bar 1.5s cubic-bezier(0.32, 0.72, 0, 1) infinite;
+}
+
+/* Radix 浮层通用进出场动画 */
+@keyframes overlay-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes modal-in {
+  from { opacity: 0; transform: translate(-50%, -48%) scale(0.97); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+@keyframes drawer-in {
+  from { opacity: 0.7; transform: translateX(28px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes popover-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.animate-overlay-in { animation: overlay-in 160ms ease-out; }
+.animate-modal-in { animation: modal-in 200ms cubic-bezier(0.22, 1, 0.36, 1); }
+.animate-drawer-in { animation: drawer-in 220ms cubic-bezier(0.22, 1, 0.36, 1); }
+.animate-popover-in { animation: popover-in 140ms cubic-bezier(0.22, 1, 0.36, 1); }
+
+/* 会议纪要与备注 Markdown 排版 */
+.prose-journal {
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.7;
+  word-break: break-word;
+}
+.prose-journal h1 {
+  font-size: 19px;
+  font-weight: 700;
+  margin: 14px 0 8px;
+  letter-spacing: -0.02em;
+  line-height: 1.35;
+}
+.prose-journal h2 {
+  font-size: 16px;
+  font-weight: 700;
+  margin: 12px 0 6px;
+  letter-spacing: -0.01em;
+}
+.prose-journal h3,
+.prose-journal h4 {
+  font-size: 14.5px;
+  font-weight: 600;
+  margin: 10px 0 4px;
+}
+.prose-journal p {
+  margin: 0 0 8px;
+}
+.prose-journal ul {
+  list-style: disc;
+  padding-left: 20px;
+  margin: 0 0 8px;
+}
+.prose-journal ol {
+  list-style: decimal;
+  padding-left: 20px;
+  margin: 0 0 8px;
+}
+.prose-journal li {
+  margin: 2px 0;
+}
+.prose-journal blockquote {
+  margin: 8px 0;
+  padding: 6px 12px;
+  border-left: 3px solid var(--accent);
+  background: var(--bg-subtle);
+  border-radius: 0 8px 8px 0;
+  color: var(--text-secondary);
+}
+.prose-journal code {
+  font-size: 12.5px;
+  background: var(--bg-subtle);
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: var(--accent);
+}
+.prose-journal pre {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+  padding: 10px 12px;
+  overflow-x: auto;
+  margin: 8px 0;
+}
+.prose-journal pre code {
+  background: transparent;
+  padding: 0;
+  color: var(--text-primary);
+}
+.prose-journal hr {
+  border: 0;
+  border-top: 1px solid var(--border-hairline);
+  margin: 14px 0;
+}
+.prose-journal table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 10px 0;
+  font-size: 13px;
+}
+.prose-journal th,
+.prose-journal td {
+  border: 1px solid var(--border-hairline);
+  padding: 6px 10px;
+  text-align: left;
+}
+.prose-journal th {
+  background: var(--bg-subtle);
+  font-weight: 600;
+}
+.prose-journal strong {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+/* 跨天出差条纹细节（暖纸感） */
+.trip-banner {
+  background: linear-gradient(90deg, #FBF0E9 0%, #F7E7DC 100%);
+  border-left: 3px solid var(--warm);
+  color: #8A4622;
+}
+.trip-banner-cont {
+  background: linear-gradient(90deg, #FBF0E9 0%, #F7E7DC 100%);
+  color: #8A4622;
+}
+
+/* 降低动效偏好兜底 */
+@media (prefers-reduced-motion: reduce) {
+  .animate-shimmer-bar,
+  .animate-overlay-in,
+  .animate-modal-in,
+  .animate-drawer-in,
+  .animate-popover-in {
+    animation: none !important;
+  }
 }

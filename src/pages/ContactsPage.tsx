@@ -1,68 +1,24 @@
 import { useEffect, useMemo, useState } from "react";
-import { Avatar, Badge, Box, Flex, Group, ScrollArea, Stack, Text, Title, UnstyledButton } from "@mantine/core";
+import clsx from "clsx";
+import { Users } from "@phosphor-icons/react";
 import { useTaskStore } from "../store";
 import {
   contactIndex,
   contactTasks,
   groupContactTasks,
   sortedContacts,
-  type ContactEntry,
 } from "../lib/contact-helpers";
 import { localToday } from "../lib/today-groups";
 import TaskRow from "../components/TaskRow";
 import { GroupSection } from "../components/GroupSection";
+import { MasterDetailLayout, MasterListItem } from "../components/ui/MasterDetailLayout";
+import { Badge, EmptyState, ErrorBanner } from "../components/ui/primitives";
 
-function ContactNavItem({
-  entry,
-  selected,
-  onSelect,
-}: {
-  entry: ContactEntry;
-  selected: boolean;
-  onSelect: () => void;
-}) {
-  return (
-    <UnstyledButton
-      onClick={onSelect}
-      px="xs"
-      py={6}
-      style={(theme) => ({
-        display: "block",
-        width: "100%",
-        borderRadius: theme.radius.sm,
-        backgroundColor: selected ? theme.colors.gray[2] : undefined,
-      })}
-    >
-      <Group gap="xs" wrap="nowrap">
-        <Avatar size={22} radius="xl" color="teal" variant="light">
-          {entry.name.slice(0, 1)}
-        </Avatar>
-        <Text size="sm" style={{ flex: 1 }} truncate>
-          {entry.name}
-        </Text>
-        {entry.blocked > 0 && (
-          <Badge size="sm" color="red" variant="light">
-            等待 {entry.blocked}
-          </Badge>
-        )}
-        {entry.unfinished > 0 && (
-          <Badge size="sm" color="blue" circle>
-            {entry.unfinished}
-          </Badge>
-        )}
-      </Group>
-    </UnstyledButton>
-  );
-}
-
-/**
- * P3 卡 3：联系人页（零新表派生）。统计/分组逻辑在 src/lib/contact-helpers.ts。
- * 左侧联系人列表按未完成任务数排序；右侧「等待回复」（blocked 未完成）置顶 + 状态分组 + 已完成。
- */
+/** 联系人页（统一 MasterDetail 双栏，等待回复高亮置顶） */
 export default function ContactsPage() {
   const { tasks, loading, error, loadAll } = useTaskStore();
   const [selectedName, setSelectedName] = useState<string | null>(null);
-
+  const [query, setQuery] = useState("");
   const today = useMemo(() => localToday(), []);
 
   useEffect(() => {
@@ -70,85 +26,127 @@ export default function ContactsPage() {
   }, [loadAll]);
 
   const contacts = useMemo(() => sortedContacts(contactIndex(tasks, today)), [tasks, today]);
+  const q = query.trim().toLowerCase();
+  const filtered = contacts.filter((c) => !q || c.name.toLowerCase().includes(q));
+  const selected = contacts.find((c) => c.name === selectedName) ?? filtered[0] ?? contacts[0] ?? null;
 
-  // 默认选中第一个联系人；选中项消失（改名/任务删除）时回落
-  const selected = contacts.find((c) => c.name === selectedName) ?? contacts[0] ?? null;
   const detailGroups = useMemo(
     () => (selected ? groupContactTasks(contactTasks(tasks, selected.name)) : []),
-    [tasks, selected, today],
+    [tasks, selected],
   );
 
   return (
-    <Flex h="100vh">
-      <Box
-        w={260}
-        p="xs"
-        style={{ borderRight: "1px solid var(--mantine-color-gray-3)", flexShrink: 0 }}
-      >
-        <ScrollArea h="100%">
-          <Text fw={700} p="xs" mb={4}>
-            联系人
-          </Text>
-          {contacts.length === 0 && !loading && (
-            <Text c="dimmed" size="sm" p="xs">
-              暂无联系人（在任务上填写联系人后自动出现）。
-            </Text>
+    <MasterDetailLayout
+      title="联系人"
+      searchValue={query}
+      onSearchChange={setQuery}
+      searchPlaceholder="搜索联系人…"
+      sidebar={
+        <div className="flex flex-col gap-0.5">
+          {filtered.length === 0 && !loading && (
+            <p className="px-2 py-8 text-center text-[12.5px] text-[var(--text-muted)]">
+              暂无联系人（在任务上填写联系人后自动出现）
+            </p>
           )}
-          <Stack gap={2}>
-            {contacts.map((c) => (
-              <ContactNavItem
-                key={c.name}
-                entry={c}
-                selected={selected?.name === c.name}
-                onSelect={() => setSelectedName(c.name)}
-              />
-            ))}
-          </Stack>
-        </ScrollArea>
-      </Box>
-      <ScrollArea style={{ flex: 1 }} p="md">
-        {error && <Text c="red">出错：{error}</Text>}
-        {loading && <Text c="dimmed">加载中…</Text>}
-        {!loading && !selected && null}
+          {filtered.map((c) => (
+            <MasterListItem
+              key={c.name}
+              selected={selected?.name === c.name}
+              onClick={() => setSelectedName(c.name)}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[11px] font-semibold text-[var(--accent)]">
+                  {c.name.slice(0, 1)}
+                </span>
+                <span className="flex-1 truncate text-[13px] font-medium">{c.name}</span>
+                {c.blocked > 0 && <Badge tone="blocked">等 {c.blocked}</Badge>}
+                {c.unfinished > 0 && (
+                  <span className="rounded-[5px] bg-[var(--bg-subtle)] px-1.5 py-[1px] text-[11px] text-[var(--text-secondary)] tabular-nums">
+                    {c.unfinished}
+                  </span>
+                )}
+              </div>
+            </MasterListItem>
+          ))}
+        </div>
+      }
+    >
+      <div className="mx-auto max-w-[860px] px-7 py-6 flex flex-col gap-5">
+        {error && <ErrorBanner message={`出错：${error}`} />}
+        {!loading && !selected && (
+          <EmptyState
+            icon={<Users size={22} />}
+            title="暂无联系人"
+            description="在录入或编辑任务时添加联系人，这里会自动按待办数聚合。"
+          />
+        )}
         {selected && (
           <>
-            <Group mb="xs">
-              <Avatar size={28} radius="xl" color="teal" variant="light">
+            <div className="flex items-center gap-3">
+              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[15px] font-bold text-[var(--accent)]">
                 {selected.name.slice(0, 1)}
-              </Avatar>
-              <Title order={3}>{selected.name}</Title>
-            </Group>
-            <Group mb="lg" gap="lg">
-              <Text size="sm">
-                未完成 <b>{selected.unfinished}</b>
-              </Text>
-              <Text size="sm" c="blue">
-                进行中 <b>{selected.inProgress}</b>
-              </Text>
-              <Text size="sm" c={selected.blocked > 0 ? "red" : undefined}>
-                等待回复 <b>{selected.blocked}</b>
-              </Text>
-              <Text size="sm" c="green">
-                近 30 天已完成 <b>{selected.recentDone}</b>
-              </Text>
-            </Group>
-            {detailGroups.length === 0 && (
-              <Text c="dimmed" size="sm">
-                该联系人暂无相关任务。
-              </Text>
+              </span>
+              <h2 className="text-[22px] font-bold tracking-[-0.02em] text-[var(--text-primary)]">
+                {selected.name}
+              </h2>
+            </div>
+
+            <div className="grid grid-cols-4 gap-3">
+              <div className="rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3.5 py-2.5">
+                <p className="text-[11.5px] text-[var(--text-muted)]">未完成</p>
+                <p className="mt-0.5 text-[20px] font-semibold text-[var(--text-primary)] tabular-nums">
+                  {selected.unfinished}
+                </p>
+              </div>
+              <div className="rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3.5 py-2.5">
+                <p className="text-[11.5px] text-[var(--text-muted)]">进行中</p>
+                <p className="mt-0.5 text-[20px] font-semibold text-[var(--accent)] tabular-nums">
+                  {selected.inProgress}
+                </p>
+              </div>
+              <div className="rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3.5 py-2.5">
+                <p className="text-[11.5px] text-[var(--text-muted)]">等待回复</p>
+                <p
+                  className={clsx(
+                    "mt-0.5 text-[20px] font-semibold tabular-nums",
+                    selected.blocked > 0
+                      ? "text-[var(--semantic-blocked)]"
+                      : "text-[var(--text-muted)]",
+                  )}
+                >
+                  {selected.blocked}
+                </p>
+              </div>
+              <div className="rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3.5 py-2.5">
+                <p className="text-[11.5px] text-[var(--text-muted)]">近 30 天完成</p>
+                <p className="mt-0.5 text-[20px] font-semibold text-[var(--semantic-done)] tabular-nums">
+                  {selected.recentDone}
+                </p>
+              </div>
+            </div>
+
+            {detailGroups.length === 0 ? (
+              <EmptyState title="该联系人暂无相关任务" />
+            ) : (
+              <div className="flex flex-col gap-4 pb-6">
+                {detailGroups.map((g) => (
+                  <GroupSection
+                    key={g.key}
+                    label={g.label}
+                    count={g.tasks.length}
+                    dimmed={g.key === "done"}
+                    accentColor={g.key === "waiting" ? "var(--semantic-blocked)" : undefined}
+                  >
+                    {g.tasks.map((t) => (
+                      <TaskRow key={t.id} task={t} today={today} />
+                    ))}
+                  </GroupSection>
+                ))}
+              </div>
             )}
-            <Stack gap="lg">
-              {detailGroups.map((g) => (
-                <GroupSection key={g.key} label={g.label} count={g.tasks.length}>
-                  {g.tasks.map((t) => (
-                    <TaskRow key={t.id} task={t} today={today} />
-                  ))}
-                </GroupSection>
-              ))}
-            </Stack>
           </>
         )}
-      </ScrollArea>
-    </Flex>
+      </div>
+    </MasterDetailLayout>
   );
 }

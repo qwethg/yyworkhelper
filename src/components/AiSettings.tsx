@@ -1,18 +1,5 @@
 import { useEffect, useState } from "react";
-import {
-  Alert,
-  Badge,
-  Button,
-  Group,
-  Paper,
-  PasswordInput,
-  Select,
-  Stack,
-  Switch,
-  Text,
-  TextInput,
-  Title,
-} from "@mantine/core";
+import { CheckCircle, Eye, EyeSlash, Plus, Sparkle, Trash, XCircle } from "@phosphor-icons/react";
 import { api, type AiProfileMeta } from "../api";
 import {
   PROVIDER_PRESETS,
@@ -24,21 +11,28 @@ import {
   validateDraft,
   type ProfileDraft,
 } from "../lib/ai-helpers";
+import {
+  Badge,
+  Button,
+  Card,
+  ConfirmPopover,
+  ErrorBanner,
+  FieldLabel,
+  Input,
+  NativeSelect,
+  Switch,
+} from "./ui/primitives";
+import { showToast } from "./ui/toast-store";
 
-/**
- * 卡 9：设置页 AI 配置区块——多 Profile 管理 + Key 加密存储 + 连通性测试。
- * Key 只经 saveAiProfile 传一次进系统凭据管理器，前端列表永远拿不到 Key 明文。
- */
+/** AI 配置区块（多 Profile 管理 + 系统凭据管理器安全存 Key + 截图识别开关） */
 export default function AiSettings() {
   const [profiles, setProfiles] = useState<AiProfileMeta[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // null = 收起表单；否则为新建/编辑草稿
   const [draft, setDraft] = useState<ProfileDraft | null>(null);
+  const [showKey, setShowKey] = useState(false);
   const [saving, setSaving] = useState(false);
-  // 每个 Profile 的测试结果（进行中转圈 / 成功回复 / 失败原因）
   const [testing, setTesting] = useState<Record<string, "loading" | string>>({});
-  // 截图输入（专项卡 1）：截图识别开关（settings 表，默认关——拍板点 7）
   const [shotEnabled, setShotEnabled] = useState(false);
   const [shotLoaded, setShotLoaded] = useState(false);
 
@@ -60,14 +54,14 @@ export default function AiSettings() {
         setShotEnabled(v);
         setShotLoaded(true);
       })
-      .catch(() => setShotLoaded(true)); // 读取失败按默认关展示，不阻断设置页
+      .catch(() => setShotLoaded(true));
   }, []);
 
-  /** 截图识别开关：先乐观切换，写库失败回滚并提示 */
   const toggleShot = async (enabled: boolean) => {
     setShotEnabled(enabled);
     try {
       await api.setScreenshotInputEnabled(enabled);
+      showToast(enabled ? "已开启截图识别" : "已关闭截图识别", "default");
     } catch (e) {
       setError(String(e));
       setShotEnabled(!enabled);
@@ -86,7 +80,9 @@ export default function AiSettings() {
     try {
       await api.saveAiProfile(draftToInput(draft));
       setDraft(null);
+      setShowKey(false);
       await reload();
+      showToast("AI 配置已保存", "success");
     } catch (e) {
       setError(String(e));
     } finally {
@@ -99,6 +95,7 @@ export default function AiSettings() {
     try {
       await api.deleteAiProfile(id);
       await reload();
+      showToast("已删除配置", "default");
     } catch (e) {
       setError(String(e));
     }
@@ -109,6 +106,7 @@ export default function AiSettings() {
     try {
       await api.setActiveAiProfile(id);
       await reload();
+      showToast("已切换默认模型", "success");
     } catch (e) {
       setError(String(e));
     }
@@ -118,177 +116,253 @@ export default function AiSettings() {
     setTesting((m) => ({ ...m, [id]: "loading" }));
     try {
       const reply = await api.testAiProfile(id);
-      setTesting((m) => ({ ...m, [id]: `✓ 连通正常，模型回复：${reply.slice(0, 50)}` }));
+      setTesting((m) => ({ ...m, [id]: `OK:${reply.slice(0, 50)}` }));
     } catch (e) {
-      setTesting((m) => ({ ...m, [id]: `✗ ${String(e)}` }));
+      setTesting((m) => ({ ...m, [id]: `ERR:${String(e)}` }));
     }
   };
 
-  const providerOptions = PROVIDER_PRESETS.map((p) => ({ value: p.key, label: p.label }));
-
   return (
-    <Stack gap="xs">
-      <Title order={5}>AI 配置（录入解析增强用）</Title>
-      <Text c="dimmed" size="xs">
-        API Key 保存在系统凭据管理器，不明文落盘；未配置时录入解析仍可用（规则引擎兜底），配置后更准。
-      </Text>
+    <div className="flex flex-col gap-4">
+      {/* 截图识别开关卡 */}
+      <Card className="p-4 flex items-center justify-between gap-4">
+        <div className="flex flex-col gap-0.5">
+          <div className="flex items-center gap-2">
+            <Sparkle size={15} className="text-[var(--accent)]" />
+            <span className="text-[14px] font-semibold text-[var(--text-primary)]">
+              启用截图粘贴识别
+            </span>
+          </div>
+          <p className="text-[12px] text-[var(--text-muted)]">
+            开启后，在快速录入框按 Ctrl+V 粘贴截图即可由视觉模型提取任务（产生额外 token 费用）。
+          </p>
+        </div>
+        <Switch
+          checked={shotEnabled}
+          disabled={!shotLoaded}
+          onCheckedChange={(v) => void toggleShot(v)}
+        />
+      </Card>
 
-      {/* 截图输入（专项卡 1）：独立开关，默认关——显式开启即知情图片 token 费用（拍板点 7） */}
-      <Switch
-        label="启用截图识别（今日页输入框粘贴截图 → AI 识别成任务）"
-        description="建议配合下方视觉模型使用（如 moonshot-v1-32k-vision-preview）；图片识别产生额外 token 费用"
-        checked={shotEnabled}
-        disabled={!shotLoaded}
-        onChange={(e) => void toggleShot(e.currentTarget.checked)}
-      />
+      {/* 模型 Profile 列表 */}
+      <Card className="p-5 flex flex-col gap-3.5">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h3 className="text-[14.5px] font-semibold text-[var(--text-primary)]">
+              AI 模型配置
+            </h3>
+            <p className="text-[12px] text-[var(--text-muted)]">
+              API Key 保存于 Windows 凭据管理器，不明文落盘；未配置时仍可由规则引擎兜底。
+            </p>
+          </div>
+          {loaded && !draft && (
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => {
+                setError(null);
+                setShowKey(false);
+                setDraft(applyPreset(emptyDraft(), "kimi"));
+              }}
+            >
+              <Plus size={13} weight="bold" />
+              <span>新增配置</span>
+            </Button>
+          )}
+        </div>
 
-      {!loaded && <Text c="dimmed">读取 AI 配置…</Text>}
+        {!loaded && (
+          <p className="text-[12.5px] text-[var(--text-muted)] py-3">读取配置中…</p>
+        )}
 
-      {loaded &&
-        profiles.map((p) => (
-          <Paper key={p.id} withBorder p="xs">
-            <Group justify="space-between" wrap="nowrap">
-              <Stack gap={2}>
-                <Group gap="xs">
-                  <Text fw={600} size="sm">
-                    {p.name}
-                  </Text>
-                  {p.active && (
-                    <Badge size="sm" color="green" variant="light">
-                      默认
-                    </Badge>
-                  )}
-                  {!p.hasKey && (
-                    <Badge size="sm" color="orange" variant="light">
-                      未存 Key
-                    </Badge>
-                  )}
-                </Group>
-                <Text c="dimmed" size="xs">
-                  {presetFor(p.provider)?.label ?? p.provider} · {p.model} · {p.baseUrl}
-                </Text>
-                {testing[p.id] && testing[p.id] !== "loading" && (
-                  <Text size="xs" c={testing[p.id].startsWith("✓") ? "green" : "red"}>
-                    {testing[p.id]}
-                  </Text>
-                )}
-              </Stack>
-              <Group gap="xs" wrap="nowrap">
-                {!p.active && (
-                  <Button size="compact-sm" variant="subtle" onClick={() => void setActive(p.id)}>
-                    设为默认
-                  </Button>
-                )}
-                <Button
-                  size="compact-sm"
-                  variant="light"
-                  loading={testing[p.id] === "loading"}
-                  onClick={() => void test(p.id)}
+        {loaded && profiles.length === 0 && !draft && (
+          <div className="rounded-[10px] border border-dashed border-[var(--border-hairline)] py-6 text-center text-[13px] text-[var(--text-muted)]">
+            尚未配置任何 AI 模型，点击右上角「新增配置」开始。
+          </div>
+        )}
+
+        <div className="flex flex-col gap-2.5">
+          {loaded &&
+            profiles.map((p) => {
+              const testRes = testing[p.id];
+              return (
+                <div
+                  key={p.id}
+                  className="rounded-[10px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-3 flex flex-col gap-2"
                 >
-                  测试
-                </Button>
-                <Button
-                  size="compact-sm"
-                  variant="light"
-                  onClick={() => {
-                    setError(null);
-                    setDraft(profileToDraft(p));
-                  }}
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <div className="flex flex-col gap-0.5 min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                          {p.name}
+                        </span>
+                        {p.active && <Badge tone="done">默认</Badge>}
+                        {!p.hasKey && <Badge tone="due">未存 Key</Badge>}
+                      </div>
+                      <span className="text-[11.5px] font-mono text-[var(--text-muted)] truncate">
+                        {presetFor(p.provider)?.label ?? p.provider} · {p.model} · {p.baseUrl}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {!p.active && (
+                        <Button size="xs" variant="ghost" onClick={() => void setActive(p.id)}>
+                          设为默认
+                        </Button>
+                      )}
+                      <Button
+                        size="xs"
+                        variant="secondary"
+                        loading={testRes === "loading"}
+                        onClick={() => void test(p.id)}
+                      >
+                        测试连通
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        onClick={() => {
+                          setError(null);
+                          setShowKey(false);
+                          setDraft(profileToDraft(p));
+                        }}
+                      >
+                        编辑
+                      </Button>
+                      <ConfirmPopover
+                        title={`删除配置「${p.name}」？`}
+                        confirmLabel="删除"
+                        onConfirm={() => remove(p.id)}
+                      >
+                        <Button size="xs" variant="ghost" aria-label="删除配置">
+                          <Trash size={13} className="text-[var(--semantic-overdue)]" />
+                        </Button>
+                      </ConfirmPopover>
+                    </div>
+                  </div>
+                  {testRes && testRes !== "loading" && (
+                    <div
+                      className={`flex items-center gap-1.5 rounded-[7px] px-2.5 py-1.5 text-[12px] ${
+                        testRes.startsWith("OK:")
+                          ? "bg-[var(--semantic-done-soft)] text-[var(--semantic-done)]"
+                          : "bg-[var(--semantic-overdue-soft)] text-[var(--semantic-overdue)]"
+                      }`}
+                    >
+                      {testRes.startsWith("OK:") ? (
+                        <CheckCircle size={13} weight="fill" />
+                      ) : (
+                        <XCircle size={13} weight="fill" />
+                      )}
+                      <span className="truncate">
+                        {testRes.startsWith("OK:")
+                          ? `连通正常，模型回复：${testRes.slice(3)}`
+                          : testRes.slice(4)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+        </div>
+
+        {/* 编辑 / 新建表单 */}
+        {draft && (
+          <div className="rounded-[10px] border border-[var(--accent)]/35 bg-[var(--bg-elevated)] p-4 flex flex-col gap-3">
+            <div className="grid grid-cols-2 gap-3">
+              <FieldLabel label="配置名称">
+                <Input
+                  placeholder="如：Kimi 主力"
+                  value={draft.name}
+                  onChange={(e) => setDraft({ ...draft, name: e.currentTarget.value })}
+                />
+              </FieldLabel>
+              <FieldLabel label="服务商">
+                <NativeSelect
+                  value={draft.provider}
+                  onChange={(e) => setDraft(applyPreset(draft, e.currentTarget.value))}
                 >
-                  编辑
-                </Button>
-                <Button size="compact-sm" color="red" variant="subtle" onClick={() => void remove(p.id)}>
-                  删除
-                </Button>
-              </Group>
-            </Group>
-          </Paper>
-        ))}
-
-      {loaded && !draft && (
-        <Group>
-          <Button size="compact-sm" onClick={() => setDraft(applyPreset(emptyDraft(), "kimi"))}>
-            新增 Profile
-          </Button>
-        </Group>
-      )}
-
-      {draft && (
-        <Paper withBorder p="sm">
-          <Stack gap="xs">
-            <Group grow wrap="nowrap">
-              <TextInput
-                label="名称"
-                placeholder="如：Kimi 主力"
-                value={draft.name}
-                onChange={(e) => setDraft({ ...draft, name: e.currentTarget.value })}
-              />
-              <Select
-                label="Provider"
-                data={providerOptions}
-                value={draft.provider}
-                onChange={(v) => v && setDraft(applyPreset(draft, v))}
-                allowDeselect={false}
-              />
-            </Group>
-            <Group grow wrap="nowrap">
-              <TextInput
-                label="Base URL"
-                value={draft.baseUrl}
-                onChange={(e) => setDraft({ ...draft, baseUrl: e.currentTarget.value })}
-              />
-              <TextInput
-                label="模型"
-                value={draft.model}
-                onChange={(e) => setDraft({ ...draft, model: e.currentTarget.value })}
-              />
-            </Group>
-            <PasswordInput
+                  {PROVIDER_PRESETS.map((p) => (
+                    <option key={p.key} value={p.key}>
+                      {p.label}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </FieldLabel>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <FieldLabel label="Base URL">
+                <Input
+                  value={draft.baseUrl}
+                  onChange={(e) => setDraft({ ...draft, baseUrl: e.currentTarget.value })}
+                  className="font-mono text-[12.5px]"
+                />
+              </FieldLabel>
+              <FieldLabel label="主模型">
+                <Input
+                  value={draft.model}
+                  onChange={(e) => setDraft({ ...draft, model: e.currentTarget.value })}
+                  className="font-mono text-[12.5px]"
+                />
+              </FieldLabel>
+            </div>
+            <FieldLabel
               label={draft.id ? "API Key（留空 = 不改动已存 Key）" : "API Key"}
-              placeholder={presetFor(draft.provider)?.keyHint}
-              value={draft.apiKey}
-              onChange={(e) => setDraft({ ...draft, apiKey: e.currentTarget.value })}
-            />
-            {/* 截图输入（专项卡 1）：视觉模型，留空回退主模型（拍板点 4） */}
-            <TextInput
-              label="视觉模型（可选，截图识别专用）"
-              placeholder="moonshot-v1-32k-vision-preview"
-              description="留空则用上方主模型；图片识别产生额外 token 费用"
-              value={draft.visionModel}
-              onChange={(e) => setDraft({ ...draft, visionModel: e.currentTarget.value })}
-            />
-            {/* 思考模式：默认不传参数（服务商默认）；仅部分模型支持（GLM-4.5 系列等） */}
-            <Select
-              label="思考模式（可选）"
-              description="默认 = 不传参数，用服务商默认；仅部分模型支持（如 GLM-4.5 系列），关闭可提速降本"
-              data={[
-                { value: "default", label: "默认（不传参数）" },
-                { value: "on", label: "开启" },
-                { value: "off", label: "关闭" },
-              ]}
-              value={draft.thinking}
-              onChange={(v) =>
-                v && setDraft({ ...draft, thinking: v as ProfileDraft["thinking"] })
-              }
-              allowDeselect={false}
-            />
-            <Group gap="xs">
-              <Button size="compact-sm" onClick={() => void save()} loading={saving}>
-                保存
-              </Button>
-              <Button size="compact-sm" variant="subtle" onClick={() => setDraft(null)}>
+              hint={presetFor(draft.provider)?.keyHint}
+            >
+              <div className="relative">
+                <Input
+                  type={showKey ? "text" : "password"}
+                  value={draft.apiKey}
+                  onChange={(e) => setDraft({ ...draft, apiKey: e.currentTarget.value })}
+                  className="pr-9 font-mono text-[12.5px]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowKey((s) => !s)}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                  aria-label="切换密钥可见性"
+                >
+                  {showKey ? <EyeSlash size={15} /> : <Eye size={15} />}
+                </button>
+              </div>
+            </FieldLabel>
+            <div className="grid grid-cols-2 gap-3">
+              <FieldLabel label="视觉模型（可选）" hint="截图识别专用，留空回退主模型">
+                <Input
+                  placeholder="moonshot-v1-32k-vision-preview"
+                  value={draft.visionModel}
+                  onChange={(e) => setDraft({ ...draft, visionModel: e.currentTarget.value })}
+                  className="font-mono text-[12.5px]"
+                />
+              </FieldLabel>
+              <FieldLabel label="思考模式（可选）" hint="部分模型（如 GLM-4.5）关闭可提速">
+                <NativeSelect
+                  value={draft.thinking}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      thinking: e.currentTarget.value as ProfileDraft["thinking"],
+                    })
+                  }
+                >
+                  <option value="default">默认（不传参数）</option>
+                  <option value="on">开启</option>
+                  <option value="off">关闭</option>
+                </NativeSelect>
+              </FieldLabel>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-divider)]">
+              <Button variant="ghost" onClick={() => setDraft(null)}>
                 取消
               </Button>
-            </Group>
-          </Stack>
-        </Paper>
-      )}
+              <Button variant="primary" loading={saving} onClick={() => void save()}>
+                保存配置
+              </Button>
+            </div>
+          </div>
+        )}
 
-      {error && (
-        <Alert color="red" withCloseButton onClose={() => setError(null)}>
-          {error}
-        </Alert>
-      )}
-    </Stack>
+        {error && <ErrorBanner message={error} onClose={() => setError(null)} />}
+      </Card>
+    </div>
   );
 }

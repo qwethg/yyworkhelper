@@ -1,50 +1,90 @@
-import { Group, Paper, Stack, Text } from "@mantine/core";
 import type { ReactNode } from "react";
+import clsx from "clsx";
 
 /**
- * UI 易用性优化（2026-08-12）：分组头降级为小号加粗 + 字距拉开，
- * 计数改为灰色小字（不再用彩色 Badge），不与任务标题抢视觉重量。
+ * 统一分组头：小号克制加粗 + 细微字距拉开 + 灰色数字计数（不抢任务标题重量）。
  */
 export function GroupHeader({
   label,
   count,
   dimmed = false,
+  accentColor,
+  icon,
+  right,
+  className,
 }: {
   label: string;
   count: number;
   dimmed?: boolean;
+  /** 可选语义色圆点（看板列头 / 逾期 / 进行中） */
+  accentColor?: string;
+  icon?: ReactNode;
+  right?: ReactNode;
+  className?: string;
 }) {
   return (
-    <Group gap={6} mb={8}>
-      <Text fw={700} size="sm" c={dimmed ? "dimmed" : "dark.8"} style={{ letterSpacing: 1 }}>
-        {label}
-      </Text>
-      <Text size="xs" c="dimmed">
-        · {count}
-      </Text>
-    </Group>
+    <div className={clsx("flex items-center justify-between gap-2 mb-2", className)}>
+      <div className="flex items-center gap-2 min-w-0">
+        {accentColor && (
+          <span
+            className="h-2 w-2 rounded-full shrink-0"
+            style={{ backgroundColor: accentColor }}
+          />
+        )}
+        {icon && (
+          <span className={clsx("shrink-0", dimmed ? "text-[var(--text-muted)]" : "text-[var(--text-secondary)]")}>
+            {icon}
+          </span>
+        )}
+        <span
+          className={clsx(
+            "text-[12px] font-semibold tracking-[0.05em] truncate",
+            dimmed ? "text-[var(--text-muted)]" : "text-[var(--text-secondary)]",
+          )}
+        >
+          {label}
+        </span>
+        <span className="text-[12px] text-[var(--text-muted)] tabular-nums">
+          {count}
+        </span>
+      </div>
+      {right}
+    </div>
   );
 }
 
 /**
- * 统一分组容器：白卡片（白底 + 细边框 + 轻阴影 + 12px 圆角），
- * 组与组之间靠外层间距分界。七个页面共用，信息架构不动。
+ * 统一分组容器：净白微投影卡片，内部任务行用极细暖墨分隔线隔开。
  */
 export function GroupSection({
   label,
   count,
   dimmed = false,
+  accentColor,
+  icon,
+  right,
   children,
 }: {
   label: string;
   count: number;
   dimmed?: boolean;
+  accentColor?: string;
+  icon?: ReactNode;
+  right?: ReactNode;
   children: ReactNode;
 }) {
   return (
-    <Paper bg="white" radius={12} px="lg" py="md" withBorder shadow="xs">
-      <GroupHeader label={label} count={count} dimmed={dimmed} />
-      <Stack gap={6}>{children}</Stack>
-    </Paper>
+    <section className="rounded-[12px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] shadow-[var(--shadow-card)] px-4 py-3">
+      <GroupHeader
+        label={label}
+        count={count}
+        dimmed={dimmed}
+        accentColor={accentColor}
+        icon={icon}
+        right={right}
+        className="mb-1.5"
+      />
+      <div className="divide-y divide-[var(--border-divider)]">{children}</div>
+    </section>
   );
 }

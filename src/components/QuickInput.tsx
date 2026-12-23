@@ -1,41 +1,61 @@
 import { useEffect, useRef, useState } from "react";
-import { Box, Group, Image, Paper, Progress, Text, Textarea, UnstyledButton } from "@mantine/core";
-import { useHotkeys } from "@mantine/hooks";
+import {
+  Image as ImageIcon,
+  PaperPlaneTilt,
+  PencilSimpleLine,
+  Sparkle,
+  Warning,
+  X,
+} from "@phosphor-icons/react";
 import { useMeetingStore, useTaskStore, useTripStore } from "../store";
 import { formToCreateInput, splitInputLines, type QuickFormValues } from "../lib/quick-input";
 import { checkImageSize, pastedImageFile } from "../lib/screenshot-input";
 import QuickConfirmModal from "./QuickConfirmModal";
 import BatchConfirmModal from "./BatchConfirmModal";
+import { Button, Modal } from "./ui/primitives";
+import { showToast } from "./ui/toast-store";
 import { api, type ParsedTask } from "../api";
 
+/** 全局事件名：App 监听 Ctrl+N 时若当前在总览/今日页，派发此事件直接聚焦行内输入框 */
+export const FOCUS_QUICK_INPUT_EVENT = "workhelper:focus-quick-input";
+
+const SYNTAX_HINTS = [
+  { label: "#滨海施工图", insert: "#滨海施工图 " },
+  { label: "明天截止", insert: " 明天截止" },
+  { label: "@张工确认", insert: " @张工确认" },
+  { label: "出差", insert: " 10.9-10.12 出差" },
+];
+
 /**
- * 快速任务输入框（今日页/总览页共用）。
- * 自包含组件：回车/失焦解析（AI 多行拆解优先，降级规则引擎）、截图粘贴识别、
- * 单人/批量确认弹窗、Ctrl+N 聚焦。
- * 行为与 2026-08-28 抽取前 TodayPage 内实现完全一致。
+ * 悬浮式快速录入命令舱（总览页 / 今日页 / 全局 Ctrl+N 浮层共用）。
+ * 完整保留双层解析状态机（AI 增强 + 规则引擎兜底）、截图粘贴识别、防并发提交与 IME 保护。
  */
-export default function QuickInput({ autoFocus = false }: { autoFocus?: boolean }) {
+export default function QuickInput({
+  autoFocus = false,
+  onSuccess,
+  showHints = true,
+}: {
+  autoFocus?: boolean;
+  onSuccess?: () => void;
+  showHints?: boolean;
+}) {
   const { tasks, projects, createTask } = useTaskStore();
-  const meetings = useMeetingStore((s) => s.meetings); // 快速录入确认弹窗「关联会议」下拉
+  const meetings = useMeetingStore((s) => s.meetings);
   const [draft, setDraft] = useState("");
+  const [focused, setFocused] = useState(false);
   const [parsed, setParsed] = useState<ParsedTask | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
-  // P2.5 卡 5：多行拆解批量确认
   const [batchItems, setBatchItems] = useState<ParsedTask[]>([]);
   const [batchOpen, setBatchOpen] = useState(false);
-  // 截图输入（专项卡 1）：开关状态 / 缩略图预览 / 识别中
   const [screenshotEnabled, setScreenshotEnabled] = useState(false);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [imageParsing, setImageParsing] = useState(false);
-  // AI 解析失败时提示原因（仍已降级规则引擎，不阻断录入）
   const [aiWarn, setAiWarn] = useState<string | null>(null);
-  // 文本解析进行中（回车/失焦触发）：进度条 + 锁定输入框，让使用者明确当前状态
   const [parsing, setParsing] = useState(false);
-  // 回车/失焦都可能触发解析，弹窗未开期间只发一次
+
   const submittingRef = useRef(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  // 截图输入（专项卡 1）：读截图识别开关（默认关；读取失败按关处理，不影响录入）
   useEffect(() => {
     api
       .getScreenshotInputEnabled()
@@ -43,28 +63,27 @@ export default function QuickInput({ autoFocus = false }: { autoFocus?: boolean 
       .catch(() => setScreenshotEnabled(false));
   }, []);
 
-  // 卡 5：应用内 Ctrl+N 聚焦快速输入框
-  useHotkeys([
-    [
-      "ctrl+n",
-      (e) => {
-        e.preventDefault();
-        inputRef.current?.focus();
-      },
-    ],
-  ]);
-
-  // autoFocus（今日页传入）：挂载即聚焦输入框；总览页不传，避免抢焦点
   useEffect(() => {
-    if (autoFocus) inputRef.current?.focus();
+    if (autoFocus) {
+      window.setTimeout(() => inputRef.current?.focus(), 0);
+    }
   }, [autoFocus]);
 
-  /**
-   * 回车/失焦 → 解析 → 确认弹窗。
-   * P2.5 卡 5：优先走 AI（多行逐行拆解，同一 ParsedTask 中间格式）；
-   * AI 不可用（未配置/网络/脏响应）静默降级规则引擎——单行走原 parseTaskInput，
-   * 多行逐行 parseTaskInput 后进批量确认弹窗。降级不报错不阻断。
-   */
+  // 响应全局 Ctrl+N 聚焦信号
+  useEffect(() => {
+    const handler = () => inputRef.current?.focus();
+    window.addEventListener(FOCUS_QUICK_INPUT_EVENT, handler);
+    return () => window.removeEventListener(FOCUS_QUICK_INPUT_EVENT, handler);
+  }, []);
+
+  // 自动调节多行高度
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [draft]);
+
   const handleParse = async () => {
     const text = draft.trim();
     if (!text || submittingRef.current) return;
@@ -79,7 +98,7 @@ export default function QuickInput({ autoFocus = false }: { autoFocus?: boolean 
         if (r.length > 0) aiResults = r;
         setAiWarn(null);
       } catch (e) {
-        aiResults = null; // AI 不可用 → 降级规则引擎
+        aiResults = null;
         setAiWarn(`AI 识别失败，已用规则引擎兜底：${String(e)}`);
       }
 
@@ -99,14 +118,12 @@ export default function QuickInput({ autoFocus = false }: { autoFocus?: boolean 
     } catch (e) {
       useTaskStore.setState({ error: String(e) });
       submittingRef.current = false;
-      // 失败恢复：焦点回到输入框，草稿保留可改后重试
       inputRef.current?.focus();
     } finally {
       setParsing(false);
     }
   };
 
-  /** File → base64 data URL（浏览器 FileReader，截图输入专用） */
   const fileToDataUrl = (file: File) =>
     new Promise<string>((resolve, reject) => {
       const r = new FileReader();
@@ -115,14 +132,10 @@ export default function QuickInput({ autoFocus = false }: { autoFocus?: boolean 
       r.readAsDataURL(file);
     });
 
-  /**
-   * 截图输入（专项卡 1）：粘贴图片 → 体积校验（拍板点 3）→ AI 识图 → 复用单人/批量确认弹窗。
-   * 失败只提示不降级规则引擎（图片无规则可降，拍板点 9）；识别成功开弹窗时清掉预览。
-   */
   const handleImagePaste = async (file: File) => {
     const sizeError = checkImageSize(file);
     if (sizeError) {
-      useTaskStore.setState({ error: sizeError });
+      showToast(sizeError, "error");
       return;
     }
     if (submittingRef.current) return;
@@ -131,27 +144,26 @@ export default function QuickInput({ autoFocus = false }: { autoFocus?: boolean 
     try {
       const dataUrl = await fileToDataUrl(file);
       setImagePreview(dataUrl);
-      const tasks = await api.aiParseImage(dataUrl);
-      if (tasks.length === 0) {
-        useTaskStore.setState({ error: "未识别到任务" });
-      } else if (tasks.length === 1) {
-        setParsed(tasks[0]);
+      const result = await api.aiParseImage(dataUrl);
+      if (result.length === 0) {
+        showToast("未从截图中识别到任务", "warn");
+      } else if (result.length === 1) {
+        setParsed(result[0]);
         setModalOpen(true);
         setImagePreview(null);
       } else {
-        setBatchItems(tasks);
+        setBatchItems(result);
         setBatchOpen(true);
         setImagePreview(null);
       }
     } catch (e) {
-      useTaskStore.setState({ error: `截图识别失败：${String(e)}` });
+      showToast(`截图识别失败：${String(e)}`, "error", 3600);
     } finally {
       setImageParsing(false);
       submittingRef.current = false;
     }
   };
 
-  /** 出差草稿勾选时登记出差记录（双链已由 formToCreateInput 随 description 写入任务） */
   const maybeCreateTrip = async (f: QuickFormValues) => {
     if (!f.tripEnabled || !f.tripStartDate?.trim()) return;
     await useTripStore.getState().createTrip({
@@ -167,15 +179,16 @@ export default function QuickInput({ autoFocus = false }: { autoFocus?: boolean 
       await createTask(formToCreateInput(values));
       await maybeCreateTrip(values);
       setDraft("");
+      showToast("任务已创建", "success");
+      onSuccess?.();
     } catch (e) {
-      useTaskStore.setState({ error: String(e) });
+      showToast(`创建失败：${String(e)}`, "error");
     }
     setModalOpen(false);
     submittingRef.current = false;
     inputRef.current?.focus();
   };
 
-  /** P2.5 卡 5：批量确认——逐条创建（复用单人确认的同一条 createTask 链路；含出差草稿的条目同样登记出差） */
   const handleBatchConfirm = async (selected: QuickFormValues[]) => {
     try {
       for (const f of selected) {
@@ -183,15 +196,16 @@ export default function QuickInput({ autoFocus = false }: { autoFocus?: boolean 
         await maybeCreateTrip(f);
       }
       setDraft("");
+      showToast(`已创建 ${selected.length} 条任务`, "success");
+      onSuccess?.();
     } catch (e) {
-      useTaskStore.setState({ error: String(e) });
+      showToast(`批量创建失败：${String(e)}`, "error");
     }
     setBatchOpen(false);
     submittingRef.current = false;
     inputRef.current?.focus();
   };
 
-  /** 取消：草稿保留，可修改后再次触发解析 */
   const handleCancel = () => {
     setModalOpen(false);
     submittingRef.current = false;
@@ -204,77 +218,163 @@ export default function QuickInput({ autoFocus = false }: { autoFocus?: boolean 
     inputRef.current?.focus();
   };
 
+  const busy = parsing || imageParsing;
+
   return (
     <>
-      {/* W1：焦点录入框，标题下方第一位（录入逻辑与旧底部输入框完全一致） */}
-      <Paper
-        radius={12}
-        py={4}
-        px="sm"
-        mb="md"
-        style={{
-          border: "2px solid var(--mantine-color-teal-7)",
-          boxShadow: "0 2px 6px rgba(12,133,153,0.12)",
-          background: "#fff",
-        }}
-      >
-        {/* 截图输入（专项卡 1）：缩略图预览；识别失败保留预览可手动移除（识别中提示并入下方进度条） */}
-        {(imagePreview || imageParsing) && (
-          <Group gap="xs" mb={6}>
-            {imagePreview && <Image src={imagePreview} h={48} w="auto" radius="sm" alt="截图预览" />}
-            {imagePreview && !imageParsing && (
-              <UnstyledButton onClick={() => setImagePreview(null)}>
-                <Text size="xs" c="dimmed">
-                  移除
-                </Text>
-              </UnstyledButton>
+      <div className="flex flex-col gap-1.5">
+        <div
+          className="relative overflow-hidden rounded-[12px] bg-[var(--bg-elevated)] transition-all duration-200"
+          style={{
+            border: focused
+              ? "1px solid var(--accent)"
+              : "1px solid var(--border-hairline)",
+            boxShadow: focused
+              ? "0 0 0 3px var(--accent-ring), 0 4px 16px rgba(28,27,24,0.06)"
+              : "0 2px 8px rgba(28,27,24,0.04)",
+          }}
+        >
+          {/* AI 解析中顶部精致流光细线 */}
+          {busy && <div className="h-[2.5px] w-full animate-shimmer-bar" />}
+
+          <div className="px-3.5 py-2.5">
+            {/* 截图缩略图预览 */}
+            {imagePreview && (
+              <div className="mb-2 flex items-center gap-2">
+                <img
+                  src={imagePreview}
+                  alt="截图预览"
+                  className="h-12 w-auto rounded-[6px] border border-[var(--border-hairline)] object-cover"
+                />
+                {!imageParsing && (
+                  <button
+                    type="button"
+                    onClick={() => setImagePreview(null)}
+                    className="inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[11.5px] text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <X size={12} />
+                    移除
+                  </button>
+                )}
+              </div>
             )}
-          </Group>
+
+            {/* AI 失败降级提示（不阻断录入） */}
+            {aiWarn && (
+              <div className="mb-2 flex items-start gap-1.5 rounded-[7px] bg-[var(--semantic-due-soft)] px-2.5 py-1.5 text-[11.5px] text-[var(--semantic-due)]">
+                <Warning size={13} weight="fill" className="mt-0.5 shrink-0" />
+                <span className="flex-1 leading-[1.4]">{aiWarn}</span>
+                <button
+                  type="button"
+                  onClick={() => setAiWarn(null)}
+                  className="opacity-70 hover:opacity-100 cursor-pointer"
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            )}
+
+            <div className="flex items-start gap-2.5">
+              <span className="mt-[3px] text-[var(--accent)] shrink-0">
+                {busy ? (
+                  <Sparkle size={16} weight="duotone" className="animate-pulse" />
+                ) : (
+                  <PencilSimpleLine size={16} weight="regular" />
+                )}
+              </span>
+
+              <textarea
+                ref={inputRef}
+                rows={1}
+                value={draft}
+                disabled={busy}
+                onFocus={() => setFocused(true)}
+                onBlur={() => setFocused(false)}
+                onChange={(e) => setDraft(e.currentTarget.value)}
+                placeholder={
+                  busy
+                    ? imageParsing
+                      ? "正在识别截图中的任务…"
+                      : "正在解析任务要素…"
+                    : "说句话记下来，回车解析…（支持多行粘贴批量拆解）"
+                }
+                onPaste={(e) => {
+                  if (!screenshotEnabled) return;
+                  const file = pastedImageFile(e.clipboardData.items);
+                  if (!file) return;
+                  e.preventDefault();
+                  void handleImagePaste(file);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void handleParse();
+                  }
+                }}
+                className="w-full resize-none bg-transparent text-[14px] leading-[1.55] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none disabled:opacity-60"
+              />
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {busy ? (
+                  <span className="whitespace-nowrap px-2 py-1 text-[11.5px] font-medium text-[var(--accent)]">
+                    {imageParsing ? "识图中…" : "解析中…"}
+                  </span>
+                ) : (
+                  <Button
+                    size="xs"
+                    variant={draft.trim() ? "primary" : "ghost"}
+                    disabled={!draft.trim()}
+                    onClick={() => void handleParse()}
+                    className="h-7 px-2.5"
+                  >
+                    <PaperPlaneTilt size={13} weight="fill" />
+                    <span>解析</span>
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* 语法微提示行 */}
+        {showHints && (
+          <div className="flex items-center justify-between gap-2 px-1 text-[11.5px] text-[var(--text-muted)]">
+            <div className="flex flex-wrap items-center gap-1">
+              <span>快捷语法：</span>
+              {SYNTAX_HINTS.map((h) => (
+                <button
+                  key={h.label}
+                  type="button"
+                  onClick={() => {
+                    setDraft((d) => `${d}${h.insert}`);
+                    inputRef.current?.focus();
+                  }}
+                  className="rounded-[5px] px-1.5 py-0.5 text-[11px] font-mono bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+                >
+                  {h.label}
+                </button>
+              ))}
+              {screenshotEnabled && (
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] text-[var(--accent)]">
+                  <ImageIcon size={12} />
+                  支持 Ctrl+V 贴图
+                </span>
+              )}
+            </div>
+            <span className="shrink-0 hidden sm:inline">
+              <kbd className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-1 py-0.2 text-[10px]">
+                Enter
+              </kbd>{" "}
+              解析 ·{" "}
+              <kbd className="rounded-[4px] border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-1 py-0.2 text-[10px]">
+                Shift+Enter
+              </kbd>{" "}
+              换行
+            </span>
+          </div>
         )}
-        {/* 解析进度反馈：不定态条纹进度条 + 状态文字（文本解析/截图识别共用） */}
-        {(parsing || imageParsing) && (
-          <Box mb={6}>
-            <Text size="xs" c="dimmed" mb={2}>
-              {imageParsing ? "截图识别中…" : "AI 解析中…"}
-            </Text>
-            <Progress value={100} animated size="sm" radius="xl" color="teal" />
-          </Box>
-        )}
-        {/* AI 识别失败提示（已降级规则引擎，录入不受影响） */}
-        {aiWarn && (
-          <Text size="xs" c="orange" mb={4}>
-            {aiWarn}
-          </Text>
-        )}
-        <Textarea
-          ref={inputRef}
-          variant="unstyled"
-          autosize
-          minRows={1}
-          maxRows={6}
-          placeholder="✏️ 说句话就记下来，回车解析…（多行/截图粘贴亦可，Shift+Enter 换行）"
-          value={draft}
-          onChange={(e) => setDraft(e.currentTarget.value)}
-          onBlur={() => void handleParse()}
-          // 解析期间锁定输入，防止误触失焦/继续打字造成状态混乱
-          disabled={parsing || imageParsing}
-          onPaste={(e) => {
-            // 截图输入（专项卡 1）：开关关 → 默认粘贴行为（拍板点 7）；
-            // 遍历 items 判定图片（图文混排时 files 可能为空，拍板点 2）
-            if (!screenshotEnabled) return;
-            const file = pastedImageFile(e.clipboardData.items);
-            if (!file) return; // 无图片 → 默认文本粘贴
-            e.preventDefault();
-            void handleImagePaste(file);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              void handleParse();
-            }
-          }}
-        />
-      </Paper>
+      </div>
+
       <QuickConfirmModal
         opened={modalOpen}
         parsed={parsed}
@@ -295,5 +395,20 @@ export default function QuickInput({ autoFocus = false }: { autoFocus?: boolean 
         onCancel={handleBatchCancel}
       />
     </>
+  );
+}
+
+/** 全局 Ctrl+N 快速录入浮层（在非总览/今日页随时唤起） */
+export function QuickCaptureModal({
+  open,
+  onClose,
+}: {
+  open: boolean;
+  onClose: () => void;
+}) {
+  return (
+    <Modal open={open} onClose={onClose} title="快速录入任务" size="lg">
+      <QuickInput autoFocus onSuccess={onClose} />
+    </Modal>
   );
 }

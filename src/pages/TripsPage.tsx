@@ -1,33 +1,38 @@
 import { useEffect, useState } from "react";
+import clsx from "clsx";
 import {
-  Badge,
-  Box,
-  Button,
-  Group,
-  Modal,
-  ScrollArea,
-  Stack,
-  Text,
-  Textarea,
-  TextInput,
-  Title,
-  UnstyledButton,
-} from "@mantine/core";
+  AirplaneTilt,
+  CalendarBlank,
+  LinkSimple,
+  MapPin,
+  PencilSimple,
+  Plus,
+  Trash,
+} from "@phosphor-icons/react";
 import type { Trip } from "../api";
 import { useNavStore, useTripStore } from "../store";
 import {
-  TRIP_STATUS_COLOR,
   TRIP_STATUS_LABEL,
   tripDateRange,
   tripStatus,
 } from "../lib/trip-helpers";
+import { tripDurationDays } from "../lib/calendar-grid";
 import { localToday } from "../lib/today-groups";
-import { GroupSection } from "../components/GroupSection";
+import {
+  Badge,
+  Button,
+  ConfirmPopover,
+  EmptyState,
+  ErrorBanner,
+  FieldLabel,
+  Input,
+  Modal,
+  Textarea,
+} from "../components/ui/primitives";
+import { showToast } from "../components/ui/toast-store";
 
-/** 出差表单（新建/编辑共用一个弹窗；trip 为 null = 新建） */
 function TripFormModal({ trip, onClose }: { trip: Trip | null; onClose: () => void }) {
   const { createTrip, updateTrip, deleteTrip } = useTripStore();
-
   const [title, setTitle] = useState("");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
@@ -35,7 +40,6 @@ function TripFormModal({ trip, onClose }: { trip: Trip | null; onClose: () => vo
   const [notes, setNotes] = useState("");
   const [wikiLink, setWikiLink] = useState("");
 
-  // 父组件仅在 editing !== undefined 时挂载本组件（null = 新建），挂载即打开
   useEffect(() => {
     setTitle(trip?.title ?? "");
     setStartDate(trip?.startDate ?? localToday());
@@ -52,11 +56,12 @@ function TripFormModal({ trip, onClose }: { trip: Trip | null; onClose: () => vo
           id: trip.id,
           title: title.trim(),
           startDate: startDate.trim(),
-          endDate: endDate.trim() || null, // 表单带结束日期字段即总是提交；清空 = 未结束
+          endDate: endDate.trim() || null,
           location: location.trim(),
           notes,
           wikiLink: wikiLink.trim(),
         });
+        showToast("出差记录已更新", "success");
       } else {
         await createTrip({
           title: title.trim(),
@@ -64,204 +69,253 @@ function TripFormModal({ trip, onClose }: { trip: Trip | null; onClose: () => vo
           endDate: endDate.trim() || undefined,
           location: location.trim() || undefined,
           notes: notes || undefined,
-          wikiLink: wikiLink.trim() || undefined, // 留空 → Rust 侧自动「YYYYMMDD出差+标题」
+          wikiLink: wikiLink.trim() || undefined,
         });
+        showToast("已新建出差记录", "success");
       }
       onClose();
     } catch (e) {
-      useTripStore.setState({ error: String(e) });
+      showToast(`保存失败：${String(e)}`, "error");
     }
   };
 
   const handleDelete = async () => {
     if (!trip) return;
-    if (!window.confirm(`删除出差「${trip.title}」？`)) return;
     try {
       await deleteTrip(trip.id);
+      showToast("已删除出差记录", "default");
       onClose();
     } catch (e) {
-      useTripStore.setState({ error: String(e) });
+      showToast(`删除失败：${String(e)}`, "error");
     }
   };
 
   return (
-    <Modal
-      opened
-      onClose={onClose}
-      title={trip ? "编辑出差" : "新建出差"}
-      centered
-      size={640}
-      padding="lg"
-    >
-      <Stack gap="md">
-        <TextInput
-          label="标题"
-          value={title}
-          onChange={(e) => setTitle(e.currentTarget.value)}
-        />
-        <Group grow>
-          <TextInput
-            label="开始日期"
-            value={startDate}
-            onChange={(e) => setStartDate(e.currentTarget.value)}
-            placeholder="YYYY-MM-DD"
+    <Modal open onClose={onClose} title={trip ? "编辑出差" : "新建出差"} size="md">
+      <div className="flex flex-col gap-3.5">
+        <FieldLabel label="标题">
+          <Input
+            value={title}
+            onChange={(e) => setTitle(e.currentTarget.value)}
+            placeholder="如：滨海施工图现场踏勘"
           />
-          <TextInput
-            label="结束日期"
-            value={endDate}
-            onChange={(e) => setEndDate(e.currentTarget.value)}
-            placeholder="留空 = 未结束"
+        </FieldLabel>
+        <div className="grid grid-cols-2 gap-3">
+          <FieldLabel label="开始日期">
+            <Input
+              type="date"
+              value={startDate}
+              onChange={(e) => setStartDate(e.currentTarget.value)}
+            />
+          </FieldLabel>
+          <FieldLabel label="结束日期" hint="留空表示未结束">
+            <Input
+              type="date"
+              value={endDate}
+              onChange={(e) => setEndDate(e.currentTarget.value)}
+            />
+          </FieldLabel>
+        </div>
+        <FieldLabel label="地点">
+          <Input
+            value={location}
+            onChange={(e) => setLocation(e.currentTarget.value)}
+            placeholder="可留空"
           />
-        </Group>
-        <TextInput
-          label="地点"
-          value={location}
-          onChange={(e) => setLocation(e.currentTarget.value)}
-          placeholder="可空"
-        />
-        <Textarea
-          label="备注"
-          value={notes}
-          onChange={(e) => setNotes(e.currentTarget.value)}
-          autosize
-          minRows={4}
-          placeholder="可写 [[双链]] 引用话题（可空）"
-        />
-        <TextInput
+        </FieldLabel>
+        <FieldLabel label="备注" hint="可写 [[双链]] 引用任务或会议">
+          <Textarea
+            rows={4}
+            value={notes}
+            onChange={(e) => setNotes(e.currentTarget.value)}
+          />
+        </FieldLabel>
+        <FieldLabel
           label="双链名"
-          value={wikiLink}
-          onChange={(e) => setWikiLink(e.currentTarget.value)}
-          placeholder="留空自动取「开始日期+出差+标题」"
-          description={wikiLink.trim() ? `展示为 [[${wikiLink.trim()}]]` : undefined}
-        />
-        <Group justify="space-between" mt="xs">
+          hint={wikiLink.trim() ? `展示为 [[${wikiLink.trim()}]]` : "留空自动取「开始日期+出差+标题」"}
+        >
+          <Input value={wikiLink} onChange={(e) => setWikiLink(e.currentTarget.value)} />
+        </FieldLabel>
+        <div className="flex items-center justify-between pt-2 border-t border-[var(--border-divider)]">
           {trip ? (
-            <Button variant="subtle" color="red" onClick={() => void handleDelete()}>
-              删除
-            </Button>
+            <ConfirmPopover
+              title={`删除出差「${trip.title}」？`}
+              confirmLabel="删除"
+              onConfirm={handleDelete}
+              align="start"
+            >
+              <Button variant="danger" size="sm">
+                <Trash size={14} />
+                <span>删除</span>
+              </Button>
+            </ConfirmPopover>
           ) : (
             <span />
           )}
-          <Group gap="sm">
-            <Button variant="default" onClick={onClose}>
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" onClick={onClose}>
               取消
             </Button>
-            <Button disabled={!title.trim() || !startDate.trim()} onClick={() => void handleSave()}>
+            <Button
+              variant="primary"
+              disabled={!title.trim() || !startDate.trim()}
+              onClick={() => void handleSave()}
+            >
               保存
             </Button>
-          </Group>
-        </Group>
-      </Stack>
+          </div>
+        </div>
+      </div>
     </Modal>
   );
 }
 
-function TripRow({
-  trip,
-  today,
-  onEdit,
-}: {
-  trip: Trip;
-  today: string;
-  onEdit: () => void;
-}) {
-  const openWikiTopic = useNavStore((s) => s.openWikiTopic);
-  const status = tripStatus(trip, today);
-  return (
-    <Group gap="sm" wrap="nowrap" py={2}>
-      <Text size="sm" c="dimmed" style={{ flexShrink: 0 }}>
-        {tripDateRange(trip)}
-      </Text>
-      <Badge size="sm" variant="light" color={TRIP_STATUS_COLOR[status]}>
-        {TRIP_STATUS_LABEL[status]}
-      </Badge>
-      <Text size="sm" style={{ flex: 1 }} lineClamp={1}>
-        {trip.title}
-      </Text>
-      {trip.location && (
-        <Text size="xs" c="dimmed" lineClamp={1}>
-          {trip.location}
-        </Text>
-      )}
-      {/* 双链名可点：跳双链页选中该主题 */}
-      {trip.wikiLink.trim() && (
-        <UnstyledButton
-          style={{ flexShrink: 0 }}
-          onClick={() => openWikiTopic(trip.wikiLink.trim())}
-        >
-          <Text size="xs" c="teal">
-            [[{trip.wikiLink}]]
-          </Text>
-        </UnstyledButton>
-      )}
-      <UnstyledButton onClick={onEdit}>
-        <Text size="xs" c="dimmed">
-          编辑
-        </Text>
-      </UnstyledButton>
-    </Group>
-  );
-}
-
-/** Phase 5 · D 卡：出差页（进行中置顶 + 开始日期倒序列表 + 新建/编辑弹窗）。 */
+/** 出差页：行程时间轴卡片（进行中高亮置顶，展示天数跨度与地点） */
 export default function TripsPage() {
   const { trips, loading, error, loadTrips, focusTripId, clearFocusTrip } = useTripStore();
-  const today = useState(() => localToday())[0];
-  // undefined = 弹窗关闭；null = 新建；Trip = 编辑
+  const openWikiTopic = useNavStore((s) => s.openWikiTopic);
+  const [today] = useState(() => localToday());
   const [editing, setEditing] = useState<Trip | null | undefined>(undefined);
-  // 双链页/日历跳入时短暂高亮目标出差行
   const [highlightId, setHighlightId] = useState<number | null>(null);
 
   useEffect(() => {
     void loadTrips();
   }, [loadTrips]);
 
-  // 消费定位信号：滚动到目标行并短暂高亮
   useEffect(() => {
     if (focusTripId === null) return;
     clearFocusTrip();
     if (!trips.some((t) => t.id === focusTripId)) return;
-    document.getElementById(`trip-row-${focusTripId}`)?.scrollIntoView({ block: "center" });
+    document.getElementById(`trip-card-${focusTripId}`)?.scrollIntoView({ block: "center" });
     setHighlightId(focusTripId);
-    const timer = setTimeout(() => setHighlightId(null), 2000);
-    return () => clearTimeout(timer);
+    const timer = window.setTimeout(() => setHighlightId(null), 2000);
+    return () => window.clearTimeout(timer);
   }, [focusTripId, trips, clearFocusTrip]);
 
-  // 编辑中的对象跟 store 同步（保存后取最新值），已删除则关弹窗
-  const current = editing == null ? null : (trips.find((t) => t.id === editing.id) ?? null);
+  const current = editing == null ? null : trips.find((t) => t.id === editing.id) ?? null;
 
   return (
-    <ScrollArea h="100vh" p="md">
-      <Group mb="md" justify="space-between">
-        <Title order={3}>出差</Title>
-        <Button size="compact-sm" variant="light" onClick={() => setEditing(null)}>
-          新建出差
-        </Button>
-      </Group>
-      {error && <Text c="red">出错：{error}</Text>}
-      {loading && <Text c="dimmed">加载中…</Text>}
-      {!loading && trips.length === 0 && (
-        <Text c="dimmed" size="sm">
-          暂无出差记录，点右上角「新建出差」开始记录。
-        </Text>
-      )}
-      {trips.length > 0 && (
-        <GroupSection label="出差记录" count={trips.length}>
-          {trips.map((t) => (
-            <Box
-              key={t.id}
-              id={`trip-row-${t.id}`}
-              bg={highlightId === t.id ? "teal.0" : undefined}
-              style={{ borderRadius: "var(--mantine-radius-sm)" }}
-            >
-              <TripRow trip={t} today={today} onEdit={() => setEditing(t)} />
-            </Box>
-          ))}
-        </GroupSection>
-      )}
+    <div className="h-full overflow-y-auto">
+      <div className="mx-auto max-w-[880px] px-7 py-6 flex flex-col gap-5">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-baseline gap-2.5">
+            <h1 className="text-[22px] font-bold tracking-[-0.02em] text-[var(--text-primary)]">
+              出差
+            </h1>
+            <span className="text-[12.5px] text-[var(--text-muted)] tabular-nums">
+              共 {trips.length} 次
+            </span>
+          </div>
+          <Button variant="primary" size="sm" onClick={() => setEditing(null)}>
+            <Plus size={14} weight="bold" />
+            <span>新建出差</span>
+          </Button>
+        </div>
+
+        {error && <ErrorBanner message={`出错：${error}`} />}
+
+        {!loading && trips.length === 0 ? (
+          <EmptyState
+            icon={<AirplaneTilt size={24} weight="duotone" />}
+            title="暂无出差记录"
+            description="在快速录入中说「10.9-10.12 北环项目 西北出差」也会自动生成出差草稿。"
+            action={
+              <Button variant="primary" size="sm" onClick={() => setEditing(null)}>
+                新建出差
+              </Button>
+            }
+          />
+        ) : (
+          <div className="flex flex-col gap-3 pb-6">
+            {trips.map((t) => {
+              const status = tripStatus(t, today);
+              const ongoing = status === "ongoing";
+              const days = tripDurationDays(t);
+              return (
+                <div
+                  key={t.id}
+                  id={`trip-card-${t.id}`}
+                  className={clsx(
+                    "group rounded-[12px] border p-4 transition-all shadow-[var(--shadow-card)]",
+                    highlightId === t.id
+                      ? "border-[var(--accent)] ring-2 ring-[var(--accent-ring)] bg-[var(--accent-soft)]/30"
+                      : ongoing
+                        ? "border-[#E9CBB8] bg-[var(--warm-soft)]/50"
+                        : "border-[var(--border-hairline)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)]",
+                  )}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex flex-col gap-1.5 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge
+                          tone={
+                            status === "ongoing"
+                              ? "warm"
+                              : status === "planned"
+                                ? "neutral"
+                                : "done"
+                          }
+                        >
+                          {TRIP_STATUS_LABEL[status]}
+                        </Badge>
+                        <h3 className="text-[15px] font-semibold text-[var(--text-primary)] truncate">
+                          {t.title}
+                        </h3>
+                        <span className="rounded-[5px] bg-[var(--bg-subtle)] px-1.5 py-[1px] text-[11px] font-mono text-[var(--text-secondary)]">
+                          {days} 天
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px] text-[var(--text-secondary)]">
+                        <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+                          <CalendarBlank size={13} className="text-[var(--text-muted)]" />
+                          {tripDateRange(t)}
+                        </span>
+                        {t.location && (
+                          <span className="inline-flex items-center gap-1">
+                            <MapPin size={13} className="text-[var(--text-muted)]" />
+                            {t.location}
+                          </span>
+                        )}
+                        {t.wikiLink.trim() && (
+                          <button
+                            type="button"
+                            onClick={() => openWikiTopic(t.wikiLink.trim())}
+                            className="inline-flex items-center gap-1 text-[var(--accent)] hover:underline cursor-pointer"
+                          >
+                            <LinkSimple size={12.5} />
+                            <span>[[{t.wikiLink}]]</span>
+                          </button>
+                        )}
+                      </div>
+                      {t.notes.trim() && (
+                        <p className="mt-1 text-[12.5px] text-[var(--text-muted)] line-clamp-2 whitespace-pre-wrap">
+                          {t.notes}
+                        </p>
+                      )}
+                    </div>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => setEditing(t)}
+                      className="opacity-70 group-hover:opacity-100 shrink-0"
+                    >
+                      <PencilSimple size={13} />
+                      <span>编辑</span>
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
       {editing !== undefined && (
-        <TripFormModal trip={editing === null ? null : current} onClose={() => setEditing(undefined)} />
+        <TripFormModal
+          trip={editing === null ? null : current}
+          onClose={() => setEditing(undefined)}
+        />
       )}
-    </ScrollArea>
+    </div>
   );
 }

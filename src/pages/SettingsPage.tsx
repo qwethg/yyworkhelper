@@ -1,34 +1,48 @@
-import { useEffect, useState } from "react";
-import { Alert, Badge, Button, Group, Stack, Tabs, Text, Textarea, TextInput, Title } from "@mantine/core";
+import { useEffect, useState, type ReactNode } from "react";
+import clsx from "clsx";
+import {
+  ArrowRight,
+  Database,
+  Export,
+  FileText,
+  Sparkle,
+  Tag,
+} from "@phosphor-icons/react";
 import { api, type ImportStats, type MeetingImportStats } from "../api";
 import { useMeetingStore, useNavStore, useTaskStore } from "../store";
 import AiSettings from "../components/AiSettings";
 import TagManager from "../components/TagManager";
+import { Badge, Button, Card, ErrorBanner, FieldLabel, Input, Textarea } from "../components/ui/primitives";
+import { showToast } from "../components/ui/toast-store";
 
-/** 默认导入源留空（2026-08-12：曾硬编码开发机样本路径，分发版不应带出），用户自行粘贴自己的 md 路径 */
+type SectionKey = "ai" | "tags" | "export" | "brief" | "import";
 
+const SECTIONS: { key: SectionKey; label: string; icon: ReactNode }[] = [
+  { key: "ai", label: "AI 与截图识别", icon: <Sparkle size={15} /> },
+  { key: "tags", label: "标签管理", icon: <Tag size={15} /> },
+  { key: "export", label: "Obsidian 导出", icon: <Export size={15} /> },
+  { key: "brief", label: "今日速报模板", icon: <FileText size={15} /> },
+  { key: "import", label: "历史数据导入", icon: <Database size={15} /> },
+];
+
+/** 设置页：左侧分类导航 + 右侧卡片化配置表单 */
 export default function SettingsPage() {
+  const [section, setSection] = useState<SectionKey>("ai");
   const [report, setReport] = useState<ImportStats | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [path, setPath] = useState("");
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // 卡 8：速报模板（存 settings 表 brief_template 键，未保存过则显示默认模板）
   const [template, setTemplate] = useState<string | null>(null);
-  const [templateSaved, setTemplateSaved] = useState(false);
-  // P2.5 卡 4：md 导出路径（存 settings 表 export_path 键；null = 尚未读取完成）
   const [exportPath, setExportPath] = useState<string | null>(null);
-  const [exportSaved, setExportSaved] = useState(false);
-  // 会议 md 导入（可重复、幂等去重；默认空，粘贴自己的会议 md 路径，扫描其中 #会议 行）
   const [meetingPath, setMeetingPath] = useState("");
   const [meetingStats, setMeetingStats] = useState<MeetingImportStats | null>(null);
   const [meetingRunning, setMeetingRunning] = useState(false);
+
   const loadAll = useTaskStore((s) => s.loadAll);
   const loadMeetings = useMeetingStore((s) => s.loadMeetings);
   const setPage = useNavStore((s) => s.setPage);
 
-  // 卡 7：报告数字实时统计（成功/待确认按 tasks 表 ai_parsed，忽略数取导入快照），
-  // 因此每次进设置页都重新读，确认/忽略处理后会反映在这里
   useEffect(() => {
     api
       .importReport()
@@ -40,12 +54,10 @@ export default function SettingsPage() {
         setError(String(e));
         setLoaded(true);
       });
-    // 卡 8：读速报模板
     api
       .getBriefTemplate()
       .then(setTemplate)
       .catch((e) => setError(String(e)));
-    // P2.5 卡 4：读导出路径（未配置 → 空串）
     api
       .getExportPath()
       .then((p) => setExportPath(p ?? ""))
@@ -58,8 +70,11 @@ export default function SettingsPage() {
     try {
       const stats = await api.importMdFile(path);
       if (!stats.alreadyImported) {
-        await loadAll(); // 导入完成刷新任务列表
-        setReport(await api.importReport()); // 导入后直接显示完整报告
+        await loadAll();
+        setReport(await api.importReport());
+        showToast("2026.md 导入完成", "success");
+      } else {
+        showToast("已导入过，未重复写库", "warn");
       }
     } catch (e) {
       setError(String(e));
@@ -73,36 +88,31 @@ export default function SettingsPage() {
     setError(null);
     try {
       await api.saveBriefTemplate(template);
-      setTemplateSaved(true);
-      setTimeout(() => setTemplateSaved(false), 2000);
+      showToast("速报模板已保存", "success");
     } catch (e) {
       setError(String(e));
     }
   };
 
-  /** P2.5 卡 4：保存导出路径（空串 = 清除，导出静默暂停）；保存后 Rust 侧立即重生成一次 */
   const saveExportPath = async () => {
     if (exportPath === null) return;
     setError(null);
     try {
       await api.setExportPath(exportPath.trim());
-      setExportSaved(true);
-      setTimeout(() => setExportSaved(false), 2000);
+      showToast("导出路径已保存", "success");
     } catch (e) {
       setError(String(e));
     }
   };
 
-  /** 导入会议 md：解析 #会议 行入库（幂等去重），完成后刷新会议列表 */
   const doImportMeetings = async () => {
     setMeetingRunning(true);
     setError(null);
     try {
       const stats = await api.importMeetingsMd(meetingPath.trim());
       setMeetingStats(stats);
-      if (stats.added > 0) {
-        await loadMeetings();
-      }
+      if (stats.added > 0) await loadMeetings();
+      showToast(`导入完成：新增 ${stats.added} 场`, "success");
     } catch (e) {
       setError(String(e));
     } finally {
@@ -111,159 +121,215 @@ export default function SettingsPage() {
   };
 
   return (
-    <Stack p="md" gap="md">
-      <Title order={3}>设置</Title>
+    <div className="flex h-full min-h-0">
+      {/* 左侧二级分类 */}
+      <aside className="w-[210px] shrink-0 border-r border-[var(--border-hairline)] bg-[var(--bg-subtle)]/55 px-3 py-5 flex flex-col gap-1">
+        <h1 className="px-2.5 pb-3 text-[16px] font-bold tracking-[-0.015em] text-[var(--text-primary)]">
+          设置
+        </h1>
+        {SECTIONS.map((s) => {
+          const active = section === s.key;
+          return (
+            <button
+              key={s.key}
+              type="button"
+              onClick={() => setSection(s.key)}
+              className={clsx(
+                "flex items-center gap-2 rounded-[8px] px-2.5 py-2 text-[13px] transition-colors cursor-pointer text-left",
+                active
+                  ? "bg-[var(--bg-elevated)] text-[var(--accent)] font-semibold shadow-[0_1px_2px_rgba(28,27,24,0.06)]"
+                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]/70 hover:text-[var(--text-primary)] font-medium",
+              )}
+            >
+              <span className={active ? "text-[var(--accent)]" : "text-[var(--text-muted)]"}>
+                {s.icon}
+              </span>
+              <span>{s.label}</span>
+            </button>
+          );
+        })}
+      </aside>
 
-      <Tabs defaultValue="general">
-        <Tabs.List mb="md">
-          <Tabs.Tab value="general">常规</Tabs.Tab>
-          {/* Phase 5 · C 卡：阶段/类型/项目标签管理 */}
-          <Tabs.Tab value="tags">标签管理</Tabs.Tab>
-        </Tabs.List>
+      {/* 右侧配置内容区 */}
+      <main className="flex-1 min-w-0 overflow-y-auto bg-[var(--bg-surface)]">
+        <div className="mx-auto max-w-[780px] px-7 py-6 flex flex-col gap-4">
+          {error && <ErrorBanner message={error} onClose={() => setError(null)} />}
 
-        <Tabs.Panel value="general">
-          <Stack gap="md">
+          {section === "ai" && <AiSettings />}
 
-      <AiSettings />
+          {section === "tags" && <TagManager />}
 
-      <Title order={5}>md 导出（Obsidian 只读副本）</Title>
-      {exportPath === null ? (
-        <Text c="dimmed" size="sm">
-          读取导出配置…
-        </Text>
-      ) : (
-        <Stack gap="xs">
-          <Group align="flex-end" wrap="nowrap">
-            <TextInput
-              label="导出目标文件路径（Obsidian vault 内）"
-              placeholder="如 D:\Notes\Vault\...\工作记录\2026_导出.md"
-              value={exportPath}
-              onChange={(e) => setExportPath(e.currentTarget.value)}
-              style={{ flex: 1 }}
-            />
-            <Button onClick={() => void saveExportPath()}>保存路径</Button>
-            {exportSaved && (
-              <Text size="sm" c="green">
-                已保存
-              </Text>
-            )}
-          </Group>
-          <Text c="dimmed" size="xs">
-            配置后每次写操作（新建/修改/完成/删除任务、新建项目、会议增删改）自动整体重生成该文件，
-            并在同目录生成「会议记录.md」（会议只读副本）；清空路径则静默暂停导出。
-            这两个文件均为只读副本，Obsidian 里的改动不会回库（会议回库走下方「导入会议 md」）。
-          </Text>
-        </Stack>
-      )}
-
-      <Title order={5}>今日速报模板</Title>
-      {template === null ? (
-        <Text c="dimmed" size="sm">
-          读取模板…
-        </Text>
-      ) : (
-        <Stack gap="xs">
-          <Textarea
-            value={template}
-            onChange={(e) => setTemplate(e.currentTarget.value)}
-            autosize
-            minRows={7}
-            styles={{ input: { fontFamily: "monospace" } }}
-          />
-          <Group gap="xs">
-            <Button size="compact-sm" onClick={() => void saveTemplate()}>
-              保存模板
-            </Button>
-            {templateSaved && (
-              <Text size="sm" c="green">
-                已保存
-              </Text>
-            )}
-          </Group>
-          <Text c="dimmed" size="xs">
-            占位符：{"{{date}}"} 日期、{"{{overdue}}"} 逾期、{"{{dueToday}}"} 今日到期、
-            {"{{highPriority}}"} 高优先级、{"{{inProgress}}"} 进行中、{"{{doneToday}}"} 今日完成列表、
-            {"{{doneCount}}"} 今日完成条数。分组渲染为多行列表（带项目名和标题，逾期标注天数），空分组显示"无"。
-          </Text>
-        </Stack>
-      )}
-
-      <Title order={5}>导入 2026.md（一次性快照）</Title>
-      {!loaded && <Text c="dimmed">读取导入状态…</Text>}
-      {loaded && report && (
-        <Stack gap="xs">
-          <Group gap="xs">
-            <Text>导入报告：成功 {report.success} 条 / 待确认 {report.needsConfirm} 条 / 忽略 {report.ignored} 条</Text>
-            {report.needsConfirm > 0 && (
-              <Badge color="orange" variant="light">
-                {report.needsConfirm} 条待处理
-              </Badge>
-            )}
-          </Group>
-          {report.needsConfirm > 0 && (
-            <Group>
-              <Button size="compact-sm" variant="light" onClick={() => setPage("pending")}>
-                去处理待确认
-              </Button>
-            </Group>
+          {section === "export" && (
+            <Card className="p-5 flex flex-col gap-3.5">
+              <div>
+                <h3 className="text-[14.5px] font-semibold text-[var(--text-primary)]">
+                  Obsidian md 单向导出
+                </h3>
+                <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">
+                  每次写操作自动重新生成任务与「会议记录.md」只读副本；Obsidian 侧修改不会回库。留空即静默暂停。
+                </p>
+              </div>
+              {exportPath === null ? (
+                <p className="text-[12.5px] text-[var(--text-muted)]">读取导出配置…</p>
+              ) : (
+                <div className="flex items-end gap-2.5">
+                  <FieldLabel label="目标文件路径（Obsidian vault 内）" className="flex-1">
+                    <Input
+                      placeholder={"如 D:\\Notes\\Vault\\...\\工作记录\\2026_导出.md"}
+                      value={exportPath}
+                      onChange={(e) => setExportPath(e.currentTarget.value)}
+                      className="font-mono text-[12.5px]"
+                    />
+                  </FieldLabel>
+                  <Button variant="primary" size="md" onClick={() => void saveExportPath()}>
+                    保存路径
+                  </Button>
+                </div>
+              )}
+            </Card>
           )}
-          <Text c="dimmed" size="xs">
-            成功/待确认为实时统计：处理待确认任务后数字会相应变化；忽略数为导入时的固定快照。
-          </Text>
-        </Stack>
-      )}
-      {loaded && !report && (
-        <Group align="flex-end" wrap="nowrap">
-          <TextInput
-            label="工作记录文件路径"
-            value={path}
-            onChange={(e) => setPath(e.currentTarget.value)}
-            style={{ flex: 1 }}
-          />
-          <Button onClick={doImport} loading={running}>
-            导入 2026.md
-          </Button>
-        </Group>
-      )}
-      {error && <Alert color="red">{error}</Alert>}
 
-      <Text c="dimmed" size="sm">
-        导入是一次性操作：完成后原 md 归档只读，重复导入不会重复写库。
-      </Text>
+          {section === "brief" && (
+            <Card className="p-5 flex flex-col gap-3.5">
+              <div>
+                <h3 className="text-[14.5px] font-semibold text-[var(--text-primary)]">
+                  今日速报模板
+                </h3>
+                <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">
+                  用于总览与今日页一键生成纯文本速报并复制到剪贴板，发给微信自己。
+                </p>
+              </div>
+              {template === null ? (
+                <p className="text-[12.5px] text-[var(--text-muted)]">读取模板…</p>
+              ) : (
+                <>
+                  <Textarea
+                    value={template}
+                    onChange={(e) => setTemplate(e.currentTarget.value)}
+                    rows={9}
+                    className="font-mono text-[12.5px]"
+                  />
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="text-[11.5px] text-[var(--text-muted)]">
+                      占位符：{"{{date}}"} {"{{overdue}}"} {"{{dueToday}}"} {"{{highPriority}}"}{" "}
+                      {"{{inProgress}}"} {"{{doneToday}}"} {"{{doneCount}}"}
+                    </p>
+                    <Button variant="primary" size="sm" onClick={() => void saveTemplate()}>
+                      保存模板
+                    </Button>
+                  </div>
+                </>
+              )}
+            </Card>
+          )}
 
-      <Title order={5}>导入会议 md（可重复、幂等）</Title>
-      <Stack gap="xs">
-        <Group align="flex-end" wrap="nowrap">
-          <TextInput
-            label="含会议记录的 md 文件路径"
-            placeholder="扫描其中所有 #会议 行（含历史 [[双链]] 写法）"
-            value={meetingPath}
-            onChange={(e) => setMeetingPath(e.currentTarget.value)}
-            style={{ flex: 1 }}
-          />
-          <Button onClick={() => void doImportMeetings()} loading={meetingRunning}>
-            导入会议
-          </Button>
-        </Group>
-        {meetingStats && (
-          <Text size="sm">
-            本次导入：新增 <b>{meetingStats.added}</b> 场 / 已存在跳过 <b>{meetingStats.skipped}</b> 场
-          </Text>
-        )}
-        <Text c="dimmed" size="xs">
-          识别 `#会议 标题 [[双链]] #类型 #项目---参会人---` 行及其后续纪要行；历史极简写法
-          `#会议 [[20240513 主题]]` 也可识别（标题/日期从双链兜底）。去重口径：双链名非空按双链名，
-          否则按 日期+标题；重复执行不会重复入库。
-        </Text>
-      </Stack>
+          {section === "import" && (
+            <div className="flex flex-col gap-4">
+              <Card className="p-5 flex flex-col gap-3.5">
+                <div>
+                  <h3 className="text-[14.5px] font-semibold text-[var(--text-primary)]">
+                    导入 2026.md（一次性快照）
+                  </h3>
+                  <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">
+                    导入完成后原文件归档只读，重复导入不会重复写库。
+                  </p>
+                </div>
+                {!loaded && <p className="text-[12.5px] text-[var(--text-muted)]">读取导入状态…</p>}
+                {loaded && report && (
+                  <div className="flex flex-col gap-3">
+                    <div className="grid grid-cols-3 gap-3">
+                      <div className="rounded-[9px] bg-[var(--semantic-done-soft)] px-3.5 py-2.5">
+                        <p className="text-[11.5px] text-[var(--semantic-done)]">成功（实时）</p>
+                        <p className="text-[20px] font-semibold text-[var(--semantic-done)] tabular-nums">
+                          {report.success}
+                        </p>
+                      </div>
+                      <div className="rounded-[9px] bg-[var(--semantic-due-soft)] px-3.5 py-2.5">
+                        <p className="text-[11.5px] text-[var(--semantic-due)]">待确认（实时）</p>
+                        <p className="text-[20px] font-semibold text-[var(--semantic-due)] tabular-nums">
+                          {report.needsConfirm}
+                        </p>
+                      </div>
+                      <div className="rounded-[9px] bg-[var(--bg-subtle)] px-3.5 py-2.5">
+                        <p className="text-[11.5px] text-[var(--text-muted)]">忽略（快照）</p>
+                        <p className="text-[20px] font-semibold text-[var(--text-secondary)] tabular-nums">
+                          {report.ignored}
+                        </p>
+                      </div>
+                    </div>
+                    {report.needsConfirm > 0 && (
+                      <div className="flex items-center justify-between">
+                        <Badge tone="due">{report.needsConfirm} 条待复核</Badge>
+                        <Button size="sm" variant="soft" onClick={() => setPage("pending")}>
+                          <span>去处理待确认</span>
+                          <ArrowRight size={13} />
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                )}
+                {loaded && !report && (
+                  <div className="flex items-end gap-2.5">
+                    <FieldLabel label="工作记录文件路径" className="flex-1">
+                      <Input
+                        value={path}
+                        onChange={(e) => setPath(e.currentTarget.value)}
+                        placeholder="粘贴 2026.md 完整路径"
+                        className="font-mono text-[12.5px]"
+                      />
+                    </FieldLabel>
+                    <Button
+                      variant="primary"
+                      size="md"
+                      loading={running}
+                      disabled={!path.trim()}
+                      onClick={() => void doImport()}
+                    >
+                      开始导入
+                    </Button>
+                  </div>
+                )}
+              </Card>
 
-          </Stack>
-        </Tabs.Panel>
-
-        <Tabs.Panel value="tags">
-          <TagManager />
-        </Tabs.Panel>
-      </Tabs>
-    </Stack>
+              <Card className="p-5 flex flex-col gap-3.5">
+                <div>
+                  <h3 className="text-[14.5px] font-semibold text-[var(--text-primary)]">
+                    导入会议 md（可重复、幂等）
+                  </h3>
+                  <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">
+                    扫描其中所有 `#会议` 行（含历史 `[[双链]]` 写法），自动去重。
+                  </p>
+                </div>
+                <div className="flex items-end gap-2.5">
+                  <FieldLabel label="含会议记录的 md 文件路径" className="flex-1">
+                    <Input
+                      value={meetingPath}
+                      onChange={(e) => setMeetingPath(e.currentTarget.value)}
+                      placeholder="粘贴 md 文件完整路径"
+                      className="font-mono text-[12.5px]"
+                    />
+                  </FieldLabel>
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    loading={meetingRunning}
+                    disabled={!meetingPath.trim()}
+                    onClick={() => void doImportMeetings()}
+                  >
+                    导入会议
+                  </Button>
+                </div>
+                {meetingStats && (
+                  <p className="text-[12.5px] text-[var(--text-secondary)]">
+                    本次导入：新增 <b className="font-semibold">{meetingStats.added}</b> 场 /
+                    已存在跳过 <b className="font-semibold">{meetingStats.skipped}</b> 场
+                  </p>
+                )}
+              </Card>
+            </div>
+          )}
+        </div>
+      </main>
+    </div>
   );
 }

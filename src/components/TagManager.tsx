@@ -14,33 +14,23 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import {
-  Alert,
-  Box,
-  Button,
-  ColorSwatch,
-  Group,
-  Modal,
-  Paper,
-  Select,
-  Stack,
-  Text,
-  TextInput,
-  Title,
-  UnstyledButton,
-} from "@mantine/core";
+import { DotsSixVertical, PencilSimple, Plus, Trash, Warning } from "@phosphor-icons/react";
 import { useTaskStore } from "../store";
-
-/** Phase 5 · C 卡：标签管理（设置页页签）。阶段/类型/项目三维度统一管理：
- * 新增、重命名（级联 tasks）、删除（有引用强制转移，语义 c）、拖动排序（阶段顺序 = 项目阶段推进链）。
- * 排序落盘为整表按 1000 步长重排（量小，不做分数插入）。 */
+import {
+  Button,
+  Card,
+  ErrorBanner,
+  FieldLabel,
+  Input,
+  Modal,
+  NativeSelect,
+} from "./ui/primitives";
+import { showToast } from "./ui/toast-store";
 
 interface TagRowData {
-  /** 行 id（dnd 用；项目为原 id，词表项为 String(id)） */
   id: string;
   name: string;
   color?: string;
-  /** 删除转移时下拉选项的 value（词表项 = name；项目 = id） */
   transferValue: string;
 }
 
@@ -50,7 +40,6 @@ interface TagGroupProps {
   items: TagRowData[];
   onCreate: (name: string) => Promise<unknown>;
   onRename: (id: string, newName: string) => Promise<unknown>;
-  /** 删除语义 c：有引用且未带 transferValue 时 Rust 报错（附引用数），组件转移后重试 */
   onDelete: (id: string, transferValue?: string) => Promise<void>;
   onReorder: (ids: string[]) => Promise<void>;
 }
@@ -64,56 +53,67 @@ function SortableTagRow({
   onRenameClick: () => void;
   onDeleteClick: () => void;
 }) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
-    useSortable({ id: row.id });
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: row.id,
+  });
   return (
-    <Paper
+    <div
       ref={setNodeRef}
-      withBorder
-      px="xs"
-      py={4}
       style={{
         transform: CSS.Transform.toString(transform),
         transition,
-        opacity: isDragging ? 0.4 : 1,
+        opacity: isDragging ? 0.35 : 1,
       }}
+      className="group flex items-center gap-2.5 rounded-[8px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 hover:border-[var(--border-strong)] transition-colors"
     >
-      <Group gap="xs" wrap="nowrap">
-        <Text
-          size="sm"
-          c="dimmed"
-          {...attributes}
-          {...listeners}
-          style={{ cursor: "grab", userSelect: "none", touchAction: "none" }}
-        >
-          ⠿
-        </Text>
-        {row.color !== undefined && <ColorSwatch color={row.color || "#868e96"} size={14} />}
-        <Text size="sm" style={{ flex: 1 }} truncate>
-          {row.name}
-        </Text>
-        <UnstyledButton onClick={onRenameClick}>
-          <Text size="xs" c="blue">
-            重命名
-          </Text>
-        </UnstyledButton>
-        <UnstyledButton onClick={onDeleteClick}>
-          <Text size="xs" c="red">
-            删除
-          </Text>
-        </UnstyledButton>
-      </Group>
-    </Paper>
+      <span
+        {...attributes}
+        {...listeners}
+        className="text-[var(--text-muted)]/60 hover:text-[var(--text-secondary)] cursor-grab active:cursor-grabbing touch-none"
+      >
+        <DotsSixVertical size={14} weight="bold" />
+      </span>
+      {row.color !== undefined && (
+        <span
+          className="h-2.5 w-2.5 rounded-full shrink-0"
+          style={{ backgroundColor: row.color || "#8C857B" }}
+        />
+      )}
+      <span className="flex-1 truncate text-[13px] text-[var(--text-primary)]">{row.name}</span>
+      <button
+        type="button"
+        onClick={onRenameClick}
+        className="opacity-0 group-hover:opacity-100 h-6 px-1.5 inline-flex items-center gap-1 rounded-[6px] text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-opacity"
+      >
+        <PencilSimple size={12} />
+        重命名
+      </button>
+      <button
+        type="button"
+        onClick={onDeleteClick}
+        className="opacity-0 group-hover:opacity-100 h-6 w-6 inline-flex items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--semantic-overdue-soft)] hover:text-[var(--semantic-overdue)] cursor-pointer transition-opacity"
+        aria-label="删除"
+      >
+        <Trash size={12.5} />
+      </button>
+    </div>
   );
 }
 
-function TagGroup({ title, hint, items, onCreate, onRename, onDelete, onReorder }: TagGroupProps) {
+function TagGroupCard({
+  title,
+  hint,
+  items,
+  onCreate,
+  onRename,
+  onDelete,
+  onReorder,
+}: TagGroupProps) {
   const [newName, setNewName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ row: TagRowData; name: string } | null>(null);
-  // 删除：无引用直接删；Rust 报"有 N 条引用"时转移弹窗（error 原文 + 目标下拉）
   const [deleting, setDeleting] = useState<{ row: TagRowData; message: string } | null>(null);
-  const [transferTo, setTransferTo] = useState<string | null>(null);
+  const [transferTo, setTransferTo] = useState("");
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -137,6 +137,7 @@ function TagGroup({ title, hint, items, onCreate, onRename, onDelete, onReorder 
     try {
       await onCreate(name);
       setNewName("");
+      showToast(`已添加${title}「${name}」`, "success");
     } catch (e) {
       setError(String(e));
     }
@@ -146,11 +147,13 @@ function TagGroup({ title, hint, items, onCreate, onRename, onDelete, onReorder 
     setError(null);
     try {
       await onDelete(row.id);
+      showToast(`已删除「${row.name}」`, "default");
     } catch (e) {
       const msg = String(e);
       if (msg.includes("条引用")) {
         setDeleting({ row, message: msg });
-        setTransferTo(null);
+        const firstOther = items.find((t) => t.id !== row.id);
+        setTransferTo(firstOther?.transferValue ?? "");
       } else {
         setError(msg);
       }
@@ -161,6 +164,7 @@ function TagGroup({ title, hint, items, onCreate, onRename, onDelete, onReorder 
     if (!deleting || !transferTo) return;
     try {
       await onDelete(deleting.row.id, transferTo);
+      showToast(`已转移并删除「${deleting.row.name}」`, "default");
       setDeleting(null);
     } catch (e) {
       setError(String(e));
@@ -173,6 +177,7 @@ function TagGroup({ title, hint, items, onCreate, onRename, onDelete, onReorder 
     setError(null);
     try {
       await onRename(renaming.row.id, renaming.name.trim());
+      showToast("重命名完成", "success");
       setRenaming(null);
     } catch (e) {
       setError(String(e));
@@ -181,16 +186,15 @@ function TagGroup({ title, hint, items, onCreate, onRename, onDelete, onReorder 
   };
 
   return (
-    <Box>
-      <Title order={5}>{title}</Title>
-      {hint && (
-        <Text c="dimmed" size="xs" mb={4}>
-          {hint}
-        </Text>
-      )}
+    <Card className="p-4 flex flex-col gap-3">
+      <div>
+        <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">{title}</h3>
+        {hint && <p className="mt-0.5 text-[11.5px] text-[var(--text-muted)]">{hint}</p>}
+      </div>
+
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
         <SortableContext items={items.map((t) => t.id)} strategy={verticalListSortingStrategy}>
-          <Stack gap={4} mb="xs">
+          <div className="flex flex-col gap-1.5">
             {items.map((row) => (
               <SortableTagRow
                 key={row.id}
@@ -199,103 +203,100 @@ function TagGroup({ title, hint, items, onCreate, onRename, onDelete, onReorder 
                 onDeleteClick={() => void requestDelete(row)}
               />
             ))}
-          </Stack>
+          </div>
         </SortableContext>
       </DndContext>
-      <Group gap="xs" wrap="nowrap">
-        <TextInput
-          size="xs"
-          placeholder={`新增${title}`}
+
+      <div className="flex items-center gap-2 pt-1">
+        <Input
+          placeholder={`新增${title}名称…`}
           value={newName}
           onChange={(e) => setNewName(e.currentTarget.value)}
-          style={{ flex: 1 }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) void doCreate();
+          }}
+          className="h-8 flex-1 text-[12.5px]"
         />
-        <Button size="compact-sm" variant="light" onClick={() => void doCreate()}>
-          添加
+        <Button size="sm" variant="soft" disabled={!newName.trim()} onClick={() => void doCreate()}>
+          <Plus size={13} weight="bold" />
+          <span>添加</span>
         </Button>
-      </Group>
+      </div>
+
+      {error && <ErrorBanner message={error} onClose={() => setError(null)} />}
 
       {/* 重命名弹窗 */}
       <Modal
-        opened={renaming !== null}
+        open={renaming !== null}
         onClose={() => setRenaming(null)}
         title={`重命名${title}`}
-        centered
         size="sm"
       >
-        <Stack gap="sm">
-          <TextInput
+        <div className="flex flex-col gap-3">
+          <FieldLabel
             label="新名称"
-            value={renaming?.name ?? ""}
-            onChange={(e) =>
-              setRenaming((r) => (r ? { ...r, name: e.currentTarget.value } : r))
-            }
-          />
-          <Text c="dimmed" size="xs">
-            重命名会级联更新所有引用该值的任务{title === "阶段" ? "与项目当前阶段" : ""}。
-          </Text>
-          <Group justify="flex-end" gap="sm">
-            <Button variant="default" size="compact-sm" onClick={() => setRenaming(null)}>
+            hint={`重命名会级联更新所有引用该值的任务${title === "阶段" ? "与项目当前阶段" : ""}。`}
+          >
+            <Input
+              value={renaming?.name ?? ""}
+              onChange={(e) =>
+                setRenaming((r) => (r ? { ...r, name: e.currentTarget.value } : r))
+              }
+            />
+          </FieldLabel>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setRenaming(null)}>
               取消
             </Button>
             <Button
-              size="compact-sm"
+              variant="primary"
               disabled={!renaming?.name.trim()}
               onClick={() => void confirmRename()}
             >
               确认
             </Button>
-          </Group>
-        </Stack>
+          </div>
+        </div>
       </Modal>
 
-      {/* 删除转移弹窗（语义 c：有引用必须转移） */}
+      {/* 删除转移弹窗（语义 c：有引用强制转移） */}
       <Modal
-        opened={deleting !== null}
+        open={deleting !== null}
         onClose={() => setDeleting(null)}
         title={`删除${title}「${deleting?.row.name ?? ""}」`}
-        centered
         size="sm"
       >
-        <Stack gap="sm">
-          <Alert color="orange" variant="light">
-            {deleting?.message}
-          </Alert>
-          <Select
-            label="转移到"
-            placeholder={`选择目标${title}`}
-            data={items
-              .filter((t) => t.id !== deleting?.row.id)
-              .map((t) => ({ value: t.transferValue, label: t.name }))}
-            value={transferTo}
-            onChange={setTransferTo}
-          />
-          <Group justify="flex-end" gap="sm">
-            <Button variant="default" size="compact-sm" onClick={() => setDeleting(null)}>
+        <div className="flex flex-col gap-3">
+          <div className="flex items-start gap-2 rounded-[9px] bg-[var(--semantic-due-soft)] p-3 text-[12.5px] text-[var(--semantic-due)]">
+            <Warning size={15} weight="fill" className="mt-0.5 shrink-0" />
+            <span>{deleting?.message}</span>
+          </div>
+          <FieldLabel label="将已有引用转移到">
+            <NativeSelect value={transferTo} onChange={(e) => setTransferTo(e.currentTarget.value)}>
+              {items
+                .filter((t) => t.id !== deleting?.row.id)
+                .map((t) => (
+                  <option key={t.id} value={t.transferValue}>
+                    {t.name}
+                  </option>
+                ))}
+            </NativeSelect>
+          </FieldLabel>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setDeleting(null)}>
               取消
             </Button>
-            <Button
-              size="compact-sm"
-              color="red"
-              disabled={!transferTo}
-              onClick={() => void confirmDelete()}
-            >
+            <Button variant="danger" disabled={!transferTo} onClick={() => void confirmDelete()}>
               转移并删除
             </Button>
-          </Group>
-        </Stack>
+          </div>
+        </div>
       </Modal>
-
-      {error && (
-        <Alert color="red" mt="xs">
-          {error}
-        </Alert>
-      )}
-    </Box>
+    </Card>
   );
 }
 
-/** Phase 5 · C 卡：标签管理（三分组统一增删改+拖动排序）。数据走 useTaskStore。 */
+/** 标签管理（阶段 / 类型 / 项目三分组统一增删改 + 拖拽排序） */
 export default function TagManager() {
   const {
     phases,
@@ -317,10 +318,10 @@ export default function TagManager() {
   } = useTaskStore();
 
   return (
-    <Stack gap="lg">
-      <TagGroup
+    <div className="flex flex-col gap-4">
+      <TagGroupCard
         title="阶段"
-        hint="阶段顺序即项目阶段推进链顺序（项目页阶段条同源）。"
+        hint="拖动顺序即项目页阶段推进链顺序（DB 同源驱动）。"
         items={phases.map((p) => ({
           id: String(p.id),
           name: p.name,
@@ -331,8 +332,9 @@ export default function TagManager() {
         onDelete={async (id, transfer) => deletePhase(Number(id), transfer)}
         onReorder={async (ids) => reorderPhases(ids.map(Number))}
       />
-      <TagGroup
+      <TagGroupCard
         title="类型"
+        hint="任务动作类型词表，自动用于快速录入解析与弹窗选项。"
         items={actionTypes.map((a) => ({
           id: String(a.id),
           name: a.name,
@@ -343,10 +345,15 @@ export default function TagManager() {
         onDelete={async (id, transfer) => deleteActionType(Number(id), transfer)}
         onReorder={async (ids) => reorderActionTypes(ids.map(Number))}
       />
-      <TagGroup
+      <TagGroupCard
         title="项目"
-        hint="重命名不影响任务关联（外键）；删除有任务/会议引用的项目须先转移。"
-        items={projects.map((p) => ({ id: p.id, name: p.name, color: p.color, transferValue: p.id }))}
+        hint="重命名不影响外键关联；删除有任务或会议引用的项目须先转移。"
+        items={projects.map((p) => ({
+          id: p.id,
+          name: p.name,
+          color: p.color,
+          transferValue: p.id,
+        }))}
         onCreate={async (name) => {
           await createProject({ name });
           await loadAll();
@@ -355,6 +362,6 @@ export default function TagManager() {
         onDelete={async (id, transfer) => deleteProject(id, transfer)}
         onReorder={async (ids) => reorderProjects(ids)}
       />
-    </Stack>
+    </div>
   );
 }

@@ -38,18 +38,49 @@ interface NavState {
   page: PageKey;
   /** 点击 [[双链]] → 跳双链页并选中该主题的信号，WikilinksPage 消费后清空 */
   focusWikiTopic: string | null;
+  /** 从总览/命令面板跳转到指定项目的信号，ProjectsPage 消费后清空 */
+  focusProjectId: string | null;
+  /** 全局右侧任务详情抽屉选中的任务 ID */
+  selectedTaskId: string | null;
+  /** 全局 Ctrl+N 快速录入浮层开关 */
+  quickCaptureOpen: boolean;
+  /** 全局 Ctrl+K 命令面板开关 */
+  commandOpen: boolean;
+  /** 侧栏折叠状态 */
+  sidebarCollapsed: boolean;
   setPage: (page: PageKey) => void;
   /** 跳双链页并定位主题（一页一信号，无需调用方再 setPage） */
   openWikiTopic: (topic: string) => void;
   clearFocusWikiTopic: () => void;
+  /** 跳项目页并选中指定项目 */
+  openProject: (projectId: string) => void;
+  clearFocusProject: () => void;
+  /** 打开/关闭右侧任务详情抽屉 */
+  openTaskDetail: (taskId: string) => void;
+  closeTaskDetail: () => void;
+  setQuickCaptureOpen: (open: boolean) => void;
+  setCommandOpen: (open: boolean) => void;
+  toggleSidebar: () => void;
 }
 
 export const useNavStore = create<NavState>((set) => ({
   page: "overview",
   focusWikiTopic: null,
+  focusProjectId: null,
+  selectedTaskId: null,
+  quickCaptureOpen: false,
+  commandOpen: false,
+  sidebarCollapsed: false,
   setPage: (page) => set({ page }),
   openWikiTopic: (topic) => set({ page: "wikilinks", focusWikiTopic: topic }),
   clearFocusWikiTopic: () => set({ focusWikiTopic: null }),
+  openProject: (projectId) => set({ page: "projects", focusProjectId: projectId }),
+  clearFocusProject: () => set({ focusProjectId: null }),
+  openTaskDetail: (taskId) => set({ selectedTaskId: taskId }),
+  closeTaskDetail: () => set({ selectedTaskId: null }),
+  setQuickCaptureOpen: (quickCaptureOpen) => set({ quickCaptureOpen }),
+  setCommandOpen: (commandOpen) => set({ commandOpen }),
+  toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
 }));
 
 // ── P3 卡 1：逾期/阻塞提醒条关闭标记（仅内存，当天会话内不再弹，不落库） ──

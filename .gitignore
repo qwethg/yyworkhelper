@@ -1,0 +1,14 @@
+node_modules/
+dist/
+src-tauri/target/
+.agent-tmp/
+*.bak
+*.orig
+scratch_*
+debug_*
+tmp_*
+workhelper-*.exe
+分发/
+开发基础文档/
+开发记录/
+.superpowers/

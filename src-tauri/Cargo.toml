@@ -1,0 +1,36 @@
+[package]
+name = "workhelper"
+version = "0.1.0"
+description = "工作助手"
+edition = "2021"
+rust-version = "1.77.2"
+
+[lib]
+name = "workhelper_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.8", default-features = false, features = [
+    "runtime-tokio",
+    "sqlite",
+    "macros",
+    "migrate",
+] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+uuid = { version = "1", features = ["v4"] }
+arboard = "3"
+# 卡 9：AI 调用（OpenAI 兼容接口，rustls 避免拉 OpenSSL）
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+# 卡 9：API Key 存操作系统凭据管理器（Windows Credential Manager），不落库
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
+# P3 卡 1：逾期/阻塞系统通知（Rust 侧发送，桌面端无需前端权限流程）
+tauri-plugin-notification = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

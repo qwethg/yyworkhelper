@@ -1,0 +1,5 @@
+/* P2.5 卡 6：全局补充样式（不嵌字体） */
+/* 数字等宽回退：日期/计数等数字场景对齐，避免跳动 */
+body {
+  font-variant-numeric: tabular-nums;
+}
